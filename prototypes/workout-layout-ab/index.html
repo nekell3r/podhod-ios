@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#151815"><title>Подход · Активная тренировка</title>
+<style>
+:root{color-scheme:dark;--bg:#151815;--panel:#1d221c;--line:#353c31;--txt:#f5f7ef;--muted:#aab3a4;--lime:#d2f66d;--ink:#17220a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;color:var(--txt);background:#101310}button,input{font:inherit}button{cursor:pointer;min-height:44px;color:inherit}button:focus-visible,input:focus-visible{outline:2px solid var(--lime);outline-offset:3px}button:disabled{opacity:.55;cursor:default}main{max-width:460px;margin:auto;background:var(--bg);min-height:100svh;display:flex;flex-direction:column;border-inline:1px solid #252b24}.content{padding:18px 17px 16px;flex:1}.top,.status,.dockhead,.compact,.summary,.focustop{display:flex;align-items:center;justify-content:space-between;gap:8px}.brand{display:flex;align-items:center;gap:9px;font-weight:770;letter-spacing:-.03em}.mark{width:29px;height:29px;display:grid;place-items:center;background:var(--lime);color:var(--ink);border-radius:8px}.tag,.eyebrow{font-size:.75rem;letter-spacing:.08em;font-weight:760;text-transform:uppercase}.tag{color:var(--muted);border:1px solid var(--line);border-radius:20px;padding:5px 8px;white-space:nowrap}.switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:17px 0 15px;border:1px solid var(--line);border-radius:15px;background:#1a1e19}.switch button{border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:.875rem;font-weight:700}.switch [aria-pressed=true]{background:#373e31;color:var(--txt)}.exercise{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:17px;background:var(--panel)}.art{display:grid;place-items:center;flex:0 0 53px;height:53px;border-radius:12px;color:var(--lime);background:#2a3420}.eyebrow{color:var(--muted);margin:0 0 3px}h1{font-size:clamp(1.13rem,5vw,1.42rem);margin:0;line-height:1.13;letter-spacing:-.036em}.status{margin-top:7px}.progress{display:flex;gap:4px}.progress span{width:13px;height:4px;border-radius:5px;background:#495144}.progress .done{background:#828f71}.progress .active{background:var(--lime)}.count{font-size:.82rem;color:var(--muted);white-space:nowrap}.compact{min-height:44px;color:var(--muted);border-bottom:1px solid #2c332a;padding:0 9px;font-size:.875rem}.compact:last-child{border-bottom:0}.compact .done{color:#dcedc5}.num{font-variant-numeric:tabular-nums}form{margin:0}.activebox{border:1px solid #6c8142;border-radius:15px;background:#232c1d;padding:11px 9px 10px}.activebox.focus{padding:14px;border:1px solid #758f41;background:radial-gradient(ellipse at top right,#384628 0,transparent 58%),#242d1e;border-radius:18px}.focustop{font-size:.875rem;color:var(--lime);font-weight:760;margin-bottom:8px}.hero{font-size:1.55rem;font-weight:790;letter-spacing:-.045em;line-height:1.15;margin:0 0 10px}.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.field{min-width:0}.field label{display:block;color:#cad3c4;font-size:.8rem;margin:0 0 4px;white-space:nowrap}.field input{width:100%;height:44px;border:1px solid #4f5b46;background:#161c14;border-radius:10px;color:var(--txt);font-size:1rem;font-weight:760;text-align:center;padding:0 3px;scroll-margin-block:85px 120px;font-variant-numeric:tabular-nums}.focus input{height:50px;font-size:1.25rem}.field input::placeholder{color:#8f9b87}.history{font-size:.8rem;color:var(--muted);margin:9px 0 0}.action{width:100%;min-height:49px;border:0;border-radius:12px;background:var(--lime);color:var(--ink);font-weight:810;letter-spacing:-.015em}.focus .action{margin-top:12px}.dock{position:sticky;bottom:0;padding:9px 17px max(11px,env(safe-area-inset-bottom));background:#191e18;border-top:1px solid var(--line);z-index:2}.dock:empty{display:none}.dockhead{min-height:36px;margin-bottom:5px}.timer{font-size:1.65rem;letter-spacing:-.055em;font-variant-numeric:tabular-nums;color:var(--lime);font-weight:820}.timerbar{height:3px;border-radius:5px;background:#39443a;overflow:hidden;margin-bottom:8px}.timerbar i{display:block;width:100%;height:100%;background:var(--lime)}.timerbuttons{display:grid;grid-template-columns:1fr 1fr 1.65fr;gap:5px}.timerbuttons button,.reset{background:#252d23;border:1px solid #434c40;border-radius:10px;font-size:.83rem;font-weight:700;white-space:nowrap}.timerbuttons button:last-child{color:var(--lime)}.reset{color:var(--muted);background:transparent;border:0;padding:0 1px;text-decoration:underline;text-underline-offset:3px}.foot{margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:7px;color:var(--muted);font-size:.76rem}.summary{color:var(--muted);font-size:.8rem;padding:10px 0 0}.feedback{color:#ffd2af;margin:8px 0 0;font-size:.84rem}.feedback:empty{display:none}.complete{padding:14px;border:1px solid #697e43;background:#242d1e;border-radius:15px;color:var(--lime);font-weight:750;margin:8px 0}.short{opacity:.95}@media(max-height:500px){main:has(input:focus) .dock{position:static}}@media(min-width:700px){body{padding:24px 0;background:radial-gradient(ellipse at 50% 12%,#242d20,#101310 65%)}main{min-height:calc(100svh - 48px);border:1px solid var(--line);border-radius:24px;overflow:clip}.dock{border-radius:0 0 24px 24px}}
+</style>
+</head>
+<body><main>
+<div class="content">
+<header class="top"><div class="brand"><span class="mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h4l3-8 3 8h6M5 19h14"/></svg></span>Подход</div><span class="tag">Прототип A/B</span></header>
+<nav class="switch" aria-label="Вариант интерфейса"><button type="button" data-layout="a" aria-pressed="true">A · Все подходы</button><button type="button" data-layout="b" aria-pressed="false">Б · Фокус</button></nav>
+<section class="exercise" aria-label="Упражнение">
+<div class="art" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path opacity=".6" d="M6 33h28M30 33V6H13m17 14h4v11h-4M7 29h14m-7 0v4"/><path d="M14 6v6M7 15l4-3h6l4 3M14 12c0 3 4 5 4 9m-4-9c0 3-4 5-4 9"/><circle cx="14" cy="24" r="2"/></svg></div>
+<div><p class="eyebrow">Активная тренировка</p><h1>Тяга верхнего блока</h1><div class="status" id="status"></div></div></section>
+<div id="work"></div>
+<div class="foot"><span>Демо · вымышленные данные</span><button type="button" class="reset" id="reset">Сбросить вариант</button></div>
+</div>
+<section class="dock" id="dock" aria-label="Запись подхода и отдых"></section>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const switches=[...document.querySelectorAll('[data-layout]')];
+const start=()=>({current:1,sets:[{kg:'45',reps:'12',rir:'2'},null,null,null],draft:{kg:'47.5',reps:'10',rir:''},until:0,span:90});
+const state={a:start(),b:start()};let layout='a';
+const get=()=>state[layout];
+const rem=(s,now=Date.now())=>Math.max(0,Math.ceil((s.until-now)/1000));
+function time(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
+function escapeAttr(value){return String(value).replace(/[&"<>]/g,c=>({'&':'&amp;','"':'&quot;','<':'&lt;','>':'&gt;'}[c]))}
+const showWeight=value=>String(value).replace('.',',');
+function row(s,i){
+ const item=s.sets[i], ready=!!item;
+ return '<div class="compact short"><span>Подход '+(i+1)+'</span><span class="'+(ready?'done num':'')+'">'+(ready?showWeight(item.kg)+' кг × '+item.reps+(item.rir!==''?' · запас '+item.rir:'')+' ✓':'Предстоит')+'</span></div>';
+}
+const field=(s,key,label,mode,placeholder)=>'<div class="field"><label for="'+key+'">'+label+'</label><input id="'+key+'" name="'+key+'" type="text" inputmode="'+mode+'" value="'+escapeAttr(s.draft[key])+'" placeholder="'+placeholder+'" autocomplete="off"></div>';
+function editor(s,focus){
+ const busy=s.until>0;
+ return '<form id="set-form" class="activebox'+(focus?' focus':'')+'" novalidate><div class="focustop"><span>ПОДХОД '+(s.current+1)+' ИЗ 4</span><span>'+ (busy?'После отдыха':'Текущий')+'</span></div>'+
+ (focus?'<p class="hero">Текущий подход</p>':'')+
+ '<div class="fields">'+field(s,'kg','Вес, кг','decimal','0')+field(s,'reps','Повторы','numeric','0')+field(s,'rir','Запас','numeric','Необяз.')+'</div>'+
+ '<p class="history">В прошлый раз: 45 кг × 10</p><p class="feedback" id="error" role="alert"></p>'+
+ (focus?'<button class="action" type="submit"'+(busy?' disabled':'')+'>Записать подход</button>':'')+'</form>';
+}
+function render(){
+ const s=get(),focus=layout==='b',busy=s.until>0;
+ switches.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.layout===layout)));
+ byId('status').innerHTML='<div class="progress" aria-hidden="true">'+s.sets.map((x,i)=>'<span class="'+(x?'done':i===s.current?'active':'')+'"></span>').join('')+'</div><span class="count">'+s.sets.filter(Boolean).length+' из 4 записано</span>';
+ let work='';
+ if(s.current>=4) work='<div class="complete" role="status">Все 4 подхода записаны</div>'+s.sets.map((_,i)=>row(s,i)).join('');
+ else if(focus) work=editor(s,true)+'<div class="summary"><span>Остальные подходы</span></div>'+s.sets.map((_,i)=>i===s.current?'':row(s,i)).join('');
+ else work=s.sets.map((_,i)=>i===s.current?editor(s,false):row(s,i)).join('');
+ byId('work').innerHTML=work;
+ byId('dock').innerHTML=busy?'<div class="dockhead"><span class="eyebrow">Отдых</span><output id="remaining" class="timer" aria-label="Осталось времени" aria-live="off"></output></div><div class="timerbar" aria-hidden="true"><i id="bar"></i></div><div class="timerbuttons"><button type="button" data-offset="-30">−30 с</button><button type="button" data-offset="30">+30 с</button><button type="button" id="finish">Завершить отдых</button></div>':
+ (!focus&&s.current<4?'<button type="submit" form="set-form" class="action">Записать подход</button>':'');
+ const form=byId('set-form');
+ if(form){
+  form.addEventListener('input',event=>{const el=event.target;if(el.name in s.draft){s.draft[el.name]=el.value;byId('error').textContent='';el.removeAttribute('aria-invalid')}});
+  form.addEventListener('submit',event=>{event.preventDefault();save(s)});
+ }
+ tick();
+}
+function save(s){
+ if(s.until||s.current>=4)return;
+ const kg=s.draft.kg.trim().replace(',','.'), reps=s.draft.reps.trim(), rir=s.draft.rir.trim();
+ const invalid=!/^\d+(?:\.\d{1,2})?$/.test(kg)||+kg>999?'kg':!/^\d+$/.test(reps)||+reps<1||+reps>999?'reps':rir!==''&&(!/^\d+$/.test(rir)||+rir>99)?'rir':'';
+ if(invalid){const el=byId(invalid);el.setAttribute('aria-invalid','true');byId('error').textContent={kg:'Укажи вес числом от 0 до 999 кг.',reps:'Укажи целое число повторов от 1 до 999.',rir:'Укажи целый запас от 0 до 99 или оставь пустым.'}[invalid];el.focus();return}
+ s.sets[s.current]={kg:String(+kg),reps:String(+reps),rir:rir===''?'':String(+rir)};
+ s.current++;s.draft={kg:String(+kg),reps:String(+reps),rir:''};
+ s.span=90;s.until=Date.now()+90000;render();
+}
+function tick(){
+ const s=get();
+ if(!s.until)return;
+ const left=rem(s);
+ if(!left){s.until=0;render();return}
+ const out=byId('remaining');if(out&&out.textContent!==time(left))out.textContent=time(left);
+ const bar=byId('bar');if(bar)bar.style.width=Math.min(100,left/s.span*100)+'%';
+}
+byId('dock').addEventListener('click',event=>{
+ const target=event.target.closest('button'),s=get();if(!target||!s.until)return;
+ if(target.id==='finish'){s.until=0;render();return}
+ if(target.dataset.offset){s.until+=Number(target.dataset.offset)*1000;s.span=Math.max(90,rem(s));tick()}
+});
+switches.forEach(x=>x.addEventListener('click',()=>{layout=x.dataset.layout;render()}));
+byId('reset').addEventListener('click',()=>{state[layout]=start();render()});
+document.addEventListener('focusin',event=>{const target=event.target;if(target.matches('input'))window.setTimeout(()=>{if(document.activeElement===target)target.scrollIntoView({block:'nearest'});},220)});
+window.visualViewport?.addEventListener('resize',()=>{const el=document.activeElement;if(el?.matches('input'))el.scrollIntoView({block:'nearest'});});
+setInterval(tick,200);render();
+</script>
+</body></html>
