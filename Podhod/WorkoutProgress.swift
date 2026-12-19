@@ -67,10 +67,12 @@ struct WorkoutProgressReport {
     let period: WorkoutProgressPeriod
     let interval: DateInterval?
     let previousInterval: DateInterval?
+    let historyInPeriod: [WorkoutSession]
     let current: WorkoutProgressSummary
     let previous: WorkoutProgressSummary?
 
-    init(history: [WorkoutSession], period: WorkoutProgressPeriod, calendar: TrainingCalendar, now: Date = Date()) {
+    init(history: [WorkoutSession], period: WorkoutProgressPeriod, calendar: TrainingCalendar,
+         location: WorkoutLocation? = nil, now: Date = Date()) {
         self.period = period
         let finished = history.filter {
             guard let end = $0.finishedAt else { return false }
@@ -80,7 +82,8 @@ struct WorkoutProgressReport {
         guard let days = period.days else {
             interval = nil
             previousInterval = nil
-            current = WorkoutProgressSummary(sessions: finished)
+            historyInPeriod = finished.sorted { $0.startedAt > $1.startedAt }
+            current = WorkoutProgressSummary(sessions: historyInPeriod.filter { $0.location == location })
             previous = nil
             return
         }
@@ -90,14 +93,18 @@ struct WorkoutProgressReport {
               let previousStart = calendar.calendar.date(byAdding: .day, value: -days, to: start) else {
             interval = nil
             previousInterval = nil
+            historyInPeriod = []
             current = WorkoutProgressSummary(sessions: [])
             previous = nil
             return
         }
         interval = DateInterval(start: start, end: end)
         previousInterval = DateInterval(start: previousStart, end: start)
-        current = WorkoutProgressSummary(sessions: finished.filter { $0.startedAt >= start && $0.startedAt < end })
-        previous = WorkoutProgressSummary(sessions: finished.filter { $0.startedAt >= previousStart && $0.startedAt < start })
+        historyInPeriod = finished.filter { $0.startedAt >= start && $0.startedAt < end }.sorted { $0.startedAt > $1.startedAt }
+        current = WorkoutProgressSummary(sessions: historyInPeriod.filter { $0.location == location })
+        previous = WorkoutProgressSummary(sessions: finished.filter {
+            $0.location == location && $0.startedAt >= previousStart && $0.startedAt < start
+        })
     }
 }
 
@@ -206,5 +213,91 @@ struct WorkoutExerciseProgress {
     }
     var bestSetVolume: WorkoutSetRecord? {
         records.filter { $0.set.volume > 0 }.max { $0.set.volume < $1.set.volume }
+    }
+}
+
+extension Exercise {
+    var historyID: UUID { ExerciseCatalog.bundled.entry(for: id)?.id ?? id }
+}
+
+extension TrainingArchive {
+    func previousWorkout(for session: WorkoutSession) -> WorkoutSession? {
+        let scheduled = (scheduledWeeks ?? []).flatMap(\.workouts)
+        let currentPlan = scheduled.first { $0.id == session.scheduledWorkoutID }
+        let currentTitle = session.programTitle
+        let currentExercises = session.exercises.map { $0.exercise.historyID }.sorted()
+        let variant = session.context?.variant ?? ""
+
+        return history.sorted { $0.startedAt > $1.startedAt }.first { candidate in
+            guard candidate.location == session.location, candidate.id != session.id, candidate.startedAt < session.startedAt,
+                  let end = candidate.finishedAt, candidate.startedAt <= end, end <= session.startedAt,
+                  candidate.completedSets > 0,
+                  candidate.context?.cycle?.cycleID == session.context?.cycle?.cycleID,
+                  (candidate.context?.variant ?? "") == variant else { return false }
+            if !variant.isEmpty { return true }
+            guard candidate.programTitle == currentTitle else { return false }
+
+            // A move keeps the weekly appointment, while recurring weeks copy the template's card IDs.
+            if let currentPlan, let priorPlan = scheduled.first(where: { $0.id == candidate.scheduledWorkoutID }) {
+                guard currentPlan.matchesSnapshot(session), priorPlan.matchesSnapshot(candidate) else { return false }
+                return Set(currentPlan.exercises.map(\.id)) == Set(priorPlan.exercises.map(\.id))
+            }
+
+            // A synced history may arrive without its week. Never infer a block from its weekday.
+            guard !currentTitle.isEmpty,
+                  (session.context?.loadType ?? .regular) == (candidate.context?.loadType ?? .regular),
+                  candidate.exercises.map({ $0.exercise.historyID }).sorted() == currentExercises else { return false }
+            return true
+        }
+    }
+}
+
+private extension WorkoutSession {
+    var programTitle: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TrainingDay.names.contains(name) ? "" : name
+    }
+}
+
+private extension ScheduledWorkout {
+    func matchesSnapshot(_ session: WorkoutSession) -> Bool {
+        guard context == session.context, title.trimmingCharacters(in: .whitespacesAndNewlines) == session.programTitle,
+              !exercises.isEmpty else { return false }
+        let recorded = Set(session.exercises.map { $0.exercise.historyID })
+        return exercises.allSatisfy { recorded.contains($0.exercise.historyID) }
+    }
+}
+
+struct WorkoutExerciseSummary: Identifiable {
+    let id: UUID
+    let name: String
+    let completedSets: Int
+    let maximumWeight: Double?
+    let time: WorkoutExerciseTimingTotals?
+}
+
+extension WorkoutSession {
+    var hasCompleteTiming: Bool {
+        guard let totals = timingTotals() else { return false }
+        return totals.untrackedSeconds <= 0.001
+    }
+
+    var exerciseSummaries: [WorkoutExerciseSummary] {
+        let times = timingTotals()?.exercises
+        let cards = Dictionary(grouping: exercises) { $0.exercise.historyID }
+        var seen = Set<UUID>()
+        return exercises.compactMap { card in
+            let id = card.exercise.historyID
+            guard seen.insert(id).inserted, let matches = cards[id] else { return nil }
+            let sets = matches.flatMap(\.sets).filter { $0.isCompleted && $0.isValid }
+            let time = times.map { times in
+                matches.reduce(into: WorkoutExerciseTimingTotals()) { total, item in
+                    total.exerciseSeconds += times[item.id]?.exerciseSeconds ?? 0
+                    total.restSeconds += times[item.id]?.restSeconds ?? 0
+                }
+            }
+            return WorkoutExerciseSummary(id: id, name: card.exercise.name, completedSets: sets.count,
+                maximumWeight: sets.compactMap(\.weightValue).max(), time: time)
+        }
     }
 }

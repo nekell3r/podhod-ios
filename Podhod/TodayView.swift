@@ -9,6 +9,8 @@ struct TodayView: View {
     var protein: ProteinTracker
     var reminders: AppNotifications
     @State private var showEditor = false
+    @State private var showHomeEditor = false
+    @State private var startedHomeID: UUID?
     @State private var showStop = false
     @State private var stoppingSession: WorkoutSession?
     @State private var detailExercise: Exercise?
@@ -61,7 +63,7 @@ struct TodayView: View {
                     if isToday, let active = store.archive.active {
                         VStack(alignment: .leading, spacing: 16) {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Label("ТРЕНИРОВКА В ПРОЦЕССЕ", systemImage: "circle.fill")
+                                Label(active.location == .home ? "ДОМА · В ПРОЦЕССЕ" : "ЗАЛ · В ПРОЦЕССЕ", systemImage: "circle.fill")
                                     .font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(Color.gymLime)
                                 Spacer(minLength: 0)
                                 Button {
@@ -85,6 +87,19 @@ struct TodayView: View {
                         restCard
                     }
                     if isToday {
+                        if store.archive.active == nil {
+                            Button { showHomeEditor = true } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "house.fill").font(.title2).foregroundStyle(Color.gymLime)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Домашняя тренировка").font(.headline)
+                                        Text("Выбрать упражнения на сегодня").font(.caption).foregroundStyle(Color.gymMuted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(Color.gymLime)
+                                }.frame(minHeight: 44).modifier(GymCard())
+                            }.buttonStyle(.plain).accessibilityIdentifier("today.home")
+                        }
                         ProteinTodayCard(tracker: protein, reminders: reminders)
                         CreatineTodayCard(store: store, reminders: reminders)
                     }
@@ -105,15 +120,8 @@ struct TodayView: View {
                             }
                         }
                     }
-                    if !store.archive.history.isEmpty {
-                        HStack(spacing: 0) {
-                            stat(value: "\(store.archive.history.count)", label: "Тренировки")
-                            Spacer()
-                            stat(value: "\(store.archive.history.reduce(0) { $0 + $1.completedSets })", label: "Подходы")
-                            Spacer()
-                            stat(value: weightText(store.archive.history.reduce(0) { $0 + $1.volume } / 1000), label: "Объём, т")
-                        }.modifier(GymCard())
-                    }
+                    workoutStats(location: nil)
+                    workoutStats(location: .home)
                     Text("Каждый записанный подход — шаг вперёд.")
                         .font(.caption).foregroundStyle(Color.gymMuted).frame(maxWidth: .infinity).padding(.bottom, 16)
                 }.padding(.horizontal, 22)
@@ -121,6 +129,13 @@ struct TodayView: View {
         }
         .task { store.ensureWeek(containing: Date()) }
         .sheet(isPresented: $showEditor) { DayEditor(store: store, day: day, destination: .scheduled(Date())) }
+        .sheet(isPresented: $showHomeEditor, onDismiss: {
+            if let startedHomeID, store.archive.active?.id == startedHomeID { start() }
+            startedHomeID = nil
+        }) {
+            DayEditor(store: store, day: TrainingDay(weekday: day.weekday, title: "", exercises: []),
+                      destination: .home { startedHomeID = $0 })
+        }
         .sheet(item: $detailExercise) { exercise in ExerciseDetailView(exercise: exercise) }
         .confirmationDialog("Остановить тренировку?", isPresented: $showStop, titleVisibility: .visible, presenting: stoppingSession) { session in
             if session.completedSets > 0 {
@@ -226,6 +241,22 @@ struct TodayView: View {
             let day = store.scheduledWeek(containing: date).day(on: date, calendar: store.trainingCalendar)
             return day.exercises.isEmpty ? nil : day
         }.first
+    }
+
+    @ViewBuilder private func workoutStats(location: WorkoutLocation?) -> some View {
+        let sessions = store.archive.history.filter { $0.location == location }
+        if !sessions.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(location == .home ? "Дом" : "Зал").font(.headline)
+                HStack(spacing: 0) {
+                    stat(value: "\(sessions.count)", label: "Тренировки")
+                    Spacer()
+                    stat(value: "\(sessions.reduce(0) { $0 + $1.completedSets })", label: "Подходы")
+                    Spacer()
+                    stat(value: weightText(sessions.reduce(0) { $0 + $1.volume } / 1000), label: "Объём, т")
+                }
+            }.modifier(GymCard())
+        }
     }
 
     private func stat(value: String, label: String) -> some View {

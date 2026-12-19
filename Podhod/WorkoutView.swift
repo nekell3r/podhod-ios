@@ -32,7 +32,7 @@ struct WorkoutView: View {
                 }
             }
             .background(Color.gymBackground)
-            .navigationTitle("Тренировка")
+            .navigationTitle((summary ?? store.archive.active)?.location == .home ? "Тренировка дома" : "Тренировка")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -132,7 +132,9 @@ struct WorkoutView: View {
         .tint(.gymLime).preferredColorScheme(.dark)
         .interactiveDismissDisabled(summary == nil)
         .sheet(item: $detailExercise) { exercise in ExerciseDetailView(exercise: exercise, bookmarks: knowledge) }
-        .sheet(item: $historyExercise) { exercise in ExerciseHistoryView(store: store, exercise: exercise) }
+        .sheet(item: $historyExercise) { exercise in
+            ExerciseHistoryView(store: store, exercise: exercise, location: store.archive.active?.location)
+        }
         .sheet(item: $settingsSession) { session in
                 WorkoutRestSettings(store: store, sessionID: session.id, exercise: session.exercises[session.currentExercise], restPresentation: restPresentation)
         }
@@ -265,6 +267,7 @@ struct WorkoutView: View {
                         }
                     }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered).controlSize(.small)
                         .labelStyle(.titleOnly).tint(.gymLime)
+                    previousPerformance(exercise, sessionID: session.id)
                     if exercise.isSkipped {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Упражнение пропущено", systemImage: "forward.end").font(.headline)
@@ -415,10 +418,43 @@ struct WorkoutView: View {
         }
     }
 
+    @ViewBuilder
+    private func previousPerformance(_ exercise: SessionExercise, sessionID: UUID) -> some View {
+        let sets = store.previousSets(for: exercise.exercise)
+        if let maximum = sets.compactMap(\.weightValue).max() {
+            DisclosureGroup {
+                ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
+                    let layout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                    layout {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(index + 1).  \(set.weight) кг × \(set.reps)")
+                                .font(.subheadline.monospacedDigit())
+                            Text((set.repsInReserve ?? .notRecorded).summary)
+                                .font(.caption).foregroundStyle(Color.gymMuted)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        if !exercise.isSkipped, exercise.sets.indices.contains(index) {
+                            let target = exercise.sets[index]
+                            if !target.isCompleted && (target.weight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                target.reps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                                Button("Подставить") {
+                                    inputFocused = false
+                                    store.reusePreviousSet(sessionID: sessionID, exerciseID: exercise.id, setID: target.id)
+                                }.font(.subheadline).frame(minHeight: 44)
+                                    .accessibilityLabel("Подставить прошлый результат в пустые поля подхода \(index + 1)")
+                            }
+                        }
+                    }.padding(.vertical, 4)
+                }
+            } label: {
+                Text("В прошлый раз · макс. \(weightText(maximum)) кг")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+            }.id(exercise.id)
+        }
+    }
+
     private func setRow(_ set: LoggedSet, index: Int, exercise: SessionExercise, sessionID: UUID) -> some View {
         let isLocked = set.isCompleted || exercise.isSkipped
-        let hasEmptyField = set.weight.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            set.reps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 6) {
@@ -506,25 +542,6 @@ struct WorkoutView: View {
                         .font(.caption).frame(minHeight: 44)
                 }.buttonStyle(.plain).accessibilityIdentifier("workout.set.remove.\(index + 1)")
             }
-            if let previous = store.previousSet(for: exercise.exercise, index: index) {
-                if !isLocked && hasEmptyField {
-                    Button {
-                        inputFocused = false
-                        store.reusePreviousSet(sessionID: sessionID, exerciseID: exercise.id, setID: set.id)
-                    } label: {
-                        layout {
-                            Text("Было: \(weightText(previous.weightValue ?? 0)) кг × \(previous.repValue ?? 0)")
-                            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                            Image(systemName: "arrow.down.to.line")
-                            Text("Подставить")
-                        }.font(.caption).frame(minHeight: 44)
-                    }.buttonStyle(.plain).foregroundStyle(Color.gymLime)
-                        .accessibilityLabel("Подставить прошлый результат в пустые поля подхода \(index + 1)")
-                } else {
-                    Text("В прошлый раз: \(weightText(previous.weightValue ?? 0)) кг × \(previous.repValue ?? 0)")
-                        .font(.caption).foregroundStyle(Color.gymMuted)
-                }
-            }
         }.padding(10).background(set.isCompleted ? Color.gymLime.opacity(0.055) : .gymCard, in: RoundedRectangle(cornerRadius: 16))
             .confirmationDialog("Удалить незавершённый подход?", isPresented: Binding(
                 get: { setToRemove == set.id }, set: { if !$0 { setToRemove = nil } }
@@ -547,35 +564,62 @@ struct WorkoutView: View {
     }
 
     private func completion(_ session: WorkoutSession) -> some View {
-        ScrollView {
-            VStack(spacing: 25) {
-                Image(systemName: "checkmark.seal.fill").font(.system(size: 78)).foregroundStyle(Color.gymLime).padding(.top, 60)
-                Text("Хорошая работа.").font(.system(size: 36, weight: .bold, design: .rounded))
+        let previous = store.archive.previousWorkout(for: session)
+        let priorExercises = Dictionary(uniqueKeysWithValues: (previous?.exerciseSummaries ?? []).map { ($0.id, $0) })
+        let comparableTime = session.hasCompleteTiming && previous?.hasCompleteTiming == true
+        return ScrollView {
+            VStack(spacing: 18) {
+                Image(systemName: "checkmark.seal.fill").font(.system(size: 52)).foregroundStyle(Color.gymLime).padding(.top, 12)
+                Text("Хорошая работа.").font(.title.bold())
                 Text("\(session.title)\nТренировка сохранена в истории.")
                     .multilineTextAlignment(.center).foregroundStyle(Color.gymMuted).lineSpacing(6)
-                VStack(spacing: 18) {
-                    HStack { Text("Выполнено подходов"); Spacer(); Text("\(session.completedSets) / \(session.totalSets)").bold() }
-                    if session.skippedSets > 0 {
-                        HStack { Text("Пропущено подходов"); Spacer(); Text("\(session.skippedSets)").bold() }
+                VStack(alignment: .leading, spacing: 12) {
+                    if let variant = session.context?.variant, !variant.isEmpty {
+                        Text("Вариант \(variant)").font(.headline)
                     }
+                    if let previous {
+                        Text("\(store.trainingCalendar.historyDayLabel(for: previous.startedAt)) → сейчас")
+                            .font(.subheadline.bold()).foregroundStyle(Color.gymLime)
+                    } else {
+                        Text(session.location == .home
+                             ? "Пока нет домашней тренировки с тем же названием и набором упражнений для сравнения."
+                             : "Нет предыдущей тренировки этого дня программы для сравнения.")
+                            .font(.caption).foregroundStyle(Color.gymMuted)
+                    }
+                    WorkoutMetricRow(title: "Выполнено подходов", value: "\(session.completedSets) / \(session.totalSets)",
+                                     previous: previous.map { "\($0.completedSets) / \($0.totalSets)" })
+                    if session.skippedSets > 0 || (previous?.skippedSets ?? 0) > 0 {
+                        WorkoutMetricRow(title: "Пропущено подходов", value: "\(session.skippedSets)",
+                                         previous: previous.map { "\($0.skippedSets)" })
+                    }
+                    WorkoutMetricRow(title: "Объём", value: "\(weightText(session.volume)) кг",
+                                     previous: previous.map { "\(weightText($0.volume)) кг" })
                     Divider()
-                    HStack { Text("Объём"); Spacer(); Text("\(weightText(session.volume)) кг").bold() }
-                    Divider()
-                    WorkoutTimingSummary(session: session)
+                    WorkoutTimingSummary(session: session, previous: previous)
                 }.modifier(GymCard())
-                if let totals = session.timingTotals() {
-                    VStack(alignment: .leading, spacing: 14) {
-                        SectionLabel(title: "По упражнениям")
-                        ForEach(session.exercises) { exercise in
-                            let time = totals.exercises[exercise.id] ?? WorkoutExerciseTimingTotals()
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(exercise.exercise.name).font(.subheadline.weight(.semibold))
-                                Text("Учтено: \(workoutTimeText(time.exerciseSeconds)) · отдых \(workoutTimeText(time.restSeconds))")
-                                    .font(.caption).foregroundStyle(Color.gymMuted)
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionLabel(title: "По упражнениям")
+                    ForEach(session.exerciseSummaries) { exercise in
+                        let prior = priorExercises[exercise.id]
+                        Divider()
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(exercise.name).font(.subheadline.weight(.semibold))
+                            if let weight = exercise.maximumWeight {
+                                WorkoutMetricRow(title: "Макс. вес", value: "\(weightText(weight)) кг",
+                                                 previous: prior?.maximumWeight.map { "\(weightText($0)) кг" })
                             }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).modifier(GymCard())
-                }
+                            WorkoutMetricRow(title: "Подходы", value: "\(exercise.completedSets)",
+                                             previous: prior.map { "\($0.completedSets)" })
+                            if let time = exercise.time {
+                                let oldTime = comparableTime ? prior?.time : nil
+                                WorkoutMetricRow(title: "На упражнении", value: workoutTimeText(time.exerciseSeconds),
+                                                 previous: oldTime.map { workoutTimeText($0.exerciseSeconds) })
+                                WorkoutMetricRow(title: "Отдых", value: workoutTimeText(time.restSeconds),
+                                                 previous: oldTime.map { workoutTimeText($0.restSeconds) })
+                            }
+                        }.font(.subheadline)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).modifier(GymCard())
                 Button("Готово") { dismiss() }.buttonStyle(PrimaryButton())
             }.padding(24)
         }
@@ -704,16 +748,49 @@ private struct WorkoutRestSettings: View {
     }
 }
 
+private struct WorkoutMetricRow: View {
+    let title: String
+    let value: String
+    let previous: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
+            Text(title)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            HStack(spacing: 5) {
+                if let previous {
+                    Text("\(previous) →").foregroundStyle(Color.gymMuted)
+                }
+                Text(value).bold()
+            }.monospacedDigit().layoutPriority(1)
+        }
+    }
+}
+
 struct WorkoutTimingSummary: View {
     var session: WorkoutSession
+    var previous: WorkoutSession? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LabeledContent("Всего", value: workoutTimeText(session.duration))
+            WorkoutMetricRow(title: "Всего", value: workoutTimeText(session.duration),
+                             previous: previous.map { workoutTimeText($0.duration) })
             if let totals = session.timingTotals() {
-                LabeledContent("На упражнениях", value: workoutTimeText(totals.exerciseSeconds))
-                LabeledContent("Отдых", value: workoutTimeText(totals.restSeconds))
-                LabeledContent("Переходы и прочее", value: workoutTimeText(totals.otherSeconds))
+                let prior = session.hasCompleteTiming && previous?.hasCompleteTiming == true ? previous?.timingTotals() : nil
+                WorkoutMetricRow(title: "На упражнениях", value: workoutTimeText(totals.exerciseSeconds),
+                                 previous: prior.map { workoutTimeText($0.exerciseSeconds) })
+                WorkoutMetricRow(title: "Отдых", value: workoutTimeText(totals.restSeconds),
+                                 previous: prior.map { workoutTimeText($0.restSeconds) })
+                WorkoutMetricRow(title: "Переходы и прочее", value: workoutTimeText(totals.otherSeconds),
+                                 previous: prior.map { workoutTimeText($0.otherSeconds) })
+                if previous != nil && prior == nil {
+                    Text("Время по частям не сравнивается из-за неполных замеров.")
+                        .font(.caption).foregroundStyle(Color.gymMuted)
+                }
                 if totals.untrackedSeconds > 0.001 {
                     LabeledContent("Не измерялось", value: workoutTimeText(totals.untrackedSeconds))
                     Text("Часть времени до начала учёта или восстановления не распределена по упражнениям.")

@@ -18,7 +18,7 @@ final class WorkoutStore {
         do {
             let data = try Data(contentsOf: self.fileURL)
             var loaded = try JSONDecoder().decode(TrainingArchive.self, from: data)
-            guard (1...7).contains(loaded.version) else { throw TrainingError.unsupportedArchive }
+            guard (1...8).contains(loaded.version) else { throw TrainingError.unsupportedArchive }
             guard loaded.week.map(\.weekday).sorted() == Array(1...7),
                   loaded.week.allSatisfy({ $0.exercises.allSatisfy { (1...12).contains($0.setCount) } }),
                   loaded.active.map({ !$0.exercises.isEmpty && $0.exercises.indices.contains($0.currentExercise) }) ?? true
@@ -26,8 +26,8 @@ final class WorkoutStore {
             guard loaded.active.map({ session in session.timing?.isValid(for: session) ?? true }) ?? true,
                   loaded.history.allSatisfy({ $0.timing?.isValid(for: $0) ?? true }),
                   loaded.hasValidSetRemovalIntents, loaded.hasValidStructure else { throw TrainingError.invalidArchive }
-            migrationSourceVersion = loaded.version < 7 ? loaded.version : nil
-            loaded.version = 7
+            migrationSourceVersion = loaded.version < 8 ? loaded.version : nil
+            loaded.version = 8
             archive = loaded
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // A new workspace has no training archive until its first save.
@@ -315,7 +315,11 @@ final class WorkoutStore {
 
     @discardableResult
     func startScheduled(on date: Date, startedAt: Date = Date()) -> Bool {
-        if archive.active != nil { return true }
+        if let active = archive.active {
+            if active.location == nil { return true }
+            errorMessage = "Сначала заверши домашнюю тренировку или отмени её без записи."
+            return false
+        }
         guard ensureWeek(containing: date) else { return false }
         let key = trainingCalendar.dayKey(for: date)
         guard let workout = scheduledWeek(containing: date).workouts.first(where: { $0.plannedDate == key }) else {
@@ -405,18 +409,32 @@ final class WorkoutStore {
     }
 
     @discardableResult
-    func start(day: TrainingDay, date: Date = Date()) -> Bool {
-        if archive.active != nil { return true }
-        guard !day.exercises.isEmpty, day.hasValidPlannedStructure else {
-            errorMessage = TrainingError.emptyDay.localizedDescription
+    func start(day: TrainingDay, location: WorkoutLocation? = nil, date: Date = Date()) -> Bool {
+        if let active = archive.active {
+            if location == nil && active.location == nil { return true }
+            errorMessage = "Уже идёт тренировка. Сначала заверши её или отмени без записи."
             return false
         }
+        guard !day.exercises.isEmpty else {
+            errorMessage = location == .home ? "Добавь хотя бы одно упражнение." : TrainingError.emptyDay.localizedDescription
+            return false
+        }
+        guard day.hasValidPlannedStructure, location == nil || day.context == nil else {
+            errorMessage = TrainingError.invalidProgram.localizedDescription
+            return false
+        }
+        var session = WorkoutSession(day: day, date: WorkoutTiming.startDate(date))
+        if location == .home {
+            session.location = .home
+            session.weekday = TrainingDay.weekday(for: date, calendar: trainingCalendar.calendar)
+            if day.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.title = "Домашняя тренировка" }
+        }
         var changed = archive
-        changed.active = WorkoutSession(day: day, date: WorkoutTiming.startDate(date))
+        changed.active = session
         changed.restUntil = nil
         changed.restKind = nil
         changed.restExerciseID = nil
-        changed.reconcileActiveTiming(at: WorkoutTiming.startDate(date))
+        changed.reconcileActiveTiming(at: session.startedAt)
         return save(changed)
     }
 
@@ -951,6 +969,7 @@ final class WorkoutStore {
     func restoreActiveWorkout(_ state: ActiveWorkoutState?, date: Date = Date()) -> Bool {
         if let session = state?.session {
             guard session.finishedAt == nil, !session.exercises.isEmpty, session.hasValidStructure,
+                  archive.active?.id != session.id || archive.active?.location == session.location,
                   session.exercises.indices.contains(session.currentExercise),
                   session.timing?.isValid(for: session) ?? true,
                   !archive.history.contains(where: { $0.id == session.id }) else {
@@ -986,29 +1005,40 @@ final class WorkoutStore {
     }
 
     func previousExercise(_ exercise: Exercise) -> SessionExercise? {
-        exerciseHistory(for: exercise).first?.exercises.first
+        exerciseHistory(for: exercise, location: archive.active?.location).first?.exercises.first
+    }
+
+    func previousSets(for exercise: Exercise) -> [LoggedSet] {
+        let id = exercise.historyID
+        for session in archive.history.sorted(by: { $0.startedAt > $1.startedAt }) {
+            guard session.location == archive.active?.location,
+                  let end = session.finishedAt, end >= session.startedAt,
+                  end <= (archive.active?.startedAt ?? .distantFuture) else { continue }
+            let sets = session.exercises.filter { $0.exercise.historyID == id }
+                .flatMap(\.sets).filter { $0.isCompleted && $0.isValid }
+            if !sets.isEmpty { return sets }
+        }
+        return []
     }
 
     func previousSet(for exercise: Exercise, index: Int) -> LoggedSet? {
-        guard let previous = previousExercise(exercise) else { return nil }
-        let sets = previous.sets.filter { $0.isCompleted && $0.isValid }
+        let sets = previousSets(for: exercise)
         return sets.indices.contains(index) ? sets[index] : nil
     }
 
-    func exerciseHistory(for exercise: Exercise) -> [(session: WorkoutSession, exercises: [SessionExercise])] {
-        let catalog = ExerciseCatalog.bundled
-        let exerciseID = catalog.entry(for: exercise.id)?.id ?? exercise.id
+    func exerciseHistory(for exercise: Exercise, location: WorkoutLocation? = nil) -> [(session: WorkoutSession, exercises: [SessionExercise])] {
+        let exerciseID = exercise.historyID
         return archive.history.sorted { $0.startedAt > $1.startedAt }.compactMap { session in
+            guard session.location == location else { return nil }
             let matches = session.exercises.filter {
-                (catalog.entry(for: $0.exercise.id)?.id ?? $0.exercise.id) == exerciseID &&
-                    $0.sets.contains(where: \.isCompleted)
+                $0.exercise.historyID == exerciseID && $0.sets.contains(where: \.isCompleted)
             }
             return matches.isEmpty ? nil : (session, matches)
         }
     }
 
-    func progress(for exercise: Exercise) -> [(session: WorkoutSession, weight: Double)] {
-        exerciseHistory(for: exercise).reversed().compactMap { entry in
+    func progress(for exercise: Exercise, location: WorkoutLocation? = nil) -> [(session: WorkoutSession, weight: Double)] {
+        exerciseHistory(for: exercise, location: location).reversed().compactMap { entry in
             let sets = entry.exercises.flatMap(\.sets).filter(\.isCompleted)
             guard let maxWeight = sets.compactMap(\.weightValue).max() else { return nil }
             return (entry.session, maxWeight)

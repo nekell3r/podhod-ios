@@ -6,6 +6,7 @@ struct ProgressViewScreen: View {
     var bodyProgress: BodyProgressStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var period: WorkoutProgressPeriod = .month
+    @State private var location: WorkoutLocation?
     @State private var metric: ExerciseProgressMetric = .weight
     @State private var selectedExerciseID: UUID?
     @State private var selectedDate: Date?
@@ -17,7 +18,8 @@ struct ProgressViewScreen: View {
     private var exercises: [Exercise] {
         let catalog = ExerciseCatalog.bundled
         var seen: Set<UUID> = []
-        return store.archive.history.flatMap(\.exercises).filter { $0.sets.contains { $0.isCompleted && $0.isValid } }
+        return store.archive.history.filter { $0.location == location }
+            .flatMap(\.exercises).filter { $0.sets.contains { $0.isCompleted && $0.isValid } }
             .map { catalog.entry(for: $0.exercise.id)?.exercise ?? $0.exercise }
             .filter { seen.insert($0.id).inserted }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -25,7 +27,8 @@ struct ProgressViewScreen: View {
     private var selected: Exercise? { exercises.first { $0.id == selectedExerciseID } ?? exercises.first }
 
     var body: some View {
-        let report = WorkoutProgressReport(history: store.archive.history, period: period, calendar: store.trainingCalendar)
+        let report = WorkoutProgressReport(history: store.archive.history, period: period,
+                                           calendar: store.trainingCalendar, location: location)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -51,26 +54,33 @@ struct ProgressViewScreen: View {
                     ContentUnavailableView("Здесь будет твой рост", systemImage: "chart.xyaxis.line",
                         description: Text("Заверши первую тренировку — появятся история, рабочие веса и рекорды."))
                 } else {
+                    Picker("Место тренировки", selection: $location) {
+                        Text("Зал").tag(nil as WorkoutLocation?)
+                        Text("Дом").tag(WorkoutLocation.home as WorkoutLocation?)
+                    }.pickerStyle(.segmented)
                     overview(report)
-                    DisclosureGroup("Время в зале") {
+                    DisclosureGroup(location == .home ? "Время дома" : "Время в зале") {
                         timeOverview(report.current).padding(.top, 12)
                     }.font(.headline).tint(.gymLime).modifier(GymCard())
                     if let exercise = selected {
                         let progress = WorkoutExerciseProgress(sessions: report.current.sessions, exercise: exercise)
                         chartCard(exercise: exercise, progress: progress)
-                        let allTime = WorkoutProgressReport(history: store.archive.history, period: .allTime, calendar: store.trainingCalendar)
+                        let allTime = WorkoutProgressReport(history: store.archive.history, period: .allTime,
+                                                            calendar: store.trainingCalendar, location: location)
                         recordsCard(WorkoutExerciseProgress(sessions: allTime.current.sessions, exercise: exercise))
                     }
-                    history(report.current.sessions)
+                    history(report.historyInPeriod)
                 }
             }.padding(.horizontal, 22).padding(.bottom, 25)
         }
+        .onAppear { location = store.archive.history.first?.location }
+        .onChange(of: location) { _, _ in selectedDate = nil; selectedExerciseID = nil }
         .onChange(of: period) { _, _ in selectedDate = nil }
         .onChange(of: metric) { _, _ in selectedDate = nil }
         .onChange(of: selectedExerciseID) { _, _ in selectedDate = nil }
         .sheet(item: $selectedSession) { HistoryDetail(session: $0, calendar: store.trainingCalendar) }
         .sheet(item: $selectedRecord) { HistoryDetail(session: $0.session, calendar: store.trainingCalendar, highlightedSetID: $0.id) }
-        .sheet(item: $historyExercise) { ExerciseHistoryView(store: store, exercise: $0) }
+        .sheet(item: $historyExercise) { ExerciseHistoryView(store: store, exercise: $0, location: location) }
         .sheet(isPresented: $showBodyProgress) { BodyProgressView(store: bodyProgress) }
     }
 
@@ -271,7 +281,7 @@ struct ProgressViewScreen: View {
 
     private func history(_ sessions: [WorkoutSession]) -> some View {
         LazyVStack(alignment: .leading, spacing: 14) {
-            SectionLabel(title: "История", detail: "Записей: \(sessions.count)")
+            SectionLabel(title: "История всех тренировок", detail: "Записей: \(sessions.count)")
             if sessions.isEmpty {
                 Text("За выбранный период нет завершённых тренировок.").font(.subheadline).foregroundStyle(Color.gymMuted)
                 Button("Показать всё время") { period = .allTime }.frame(minHeight: 44).foregroundStyle(Color.gymLime)
@@ -279,7 +289,8 @@ struct ProgressViewScreen: View {
             ForEach(sessions) { session in
                 Button { selectedSession = session } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(store.trainingCalendar.historyDayLabel(for: session.startedAt)).font(.caption).foregroundStyle(Color.gymLime)
+                        Text("\(session.location == .home ? "Дом" : "Зал") · \(store.trainingCalendar.historyDayLabel(for: session.startedAt))")
+                            .font(.caption).foregroundStyle(Color.gymLime)
                         Text(session.title).font(.headline).foregroundStyle(.white)
                         Text("\(session.completedSets) подх. · \(workoutTimeText(session.duration)) · \(weightText(session.volume)) кг")
                             .font(.subheadline).foregroundStyle(Color.gymMuted)
@@ -301,6 +312,7 @@ struct HistoryDetail: View {
                 List {
                     Section {
                         LabeledContent("Дата", value: calendar.historyDayLabel(for: session.startedAt))
+                        LabeledContent("Место", value: session.location == .home ? "Дом" : "Зал")
                         LabeledContent("Выполнено подходов", value: "\(session.completedSets) из \(session.totalSets)")
                         if session.skippedSets > 0 { LabeledContent("Пропущено подходов", value: "\(session.skippedSets)") }
                         LabeledContent("Объём", value: "\(weightText(session.volume)) кг")
@@ -364,11 +376,12 @@ struct HistoryDetail: View {
 struct ExerciseHistoryView: View {
     var store: WorkoutStore
     var exercise: Exercise
+    let location: WorkoutLocation?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let history = store.exerciseHistory(for: exercise)
-        let points = store.progress(for: exercise)
+        let history = store.exerciseHistory(for: exercise, location: location)
+        let points = store.progress(for: exercise, location: location)
         NavigationStack {
             List {
                 Section {
@@ -415,7 +428,7 @@ struct ExerciseHistoryView: View {
                     }
                 }
             }
-            .navigationTitle("История упражнения")
+            .navigationTitle(location == .home ? "История дома" : "История в зале")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

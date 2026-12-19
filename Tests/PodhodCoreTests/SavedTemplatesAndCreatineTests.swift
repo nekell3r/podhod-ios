@@ -155,7 +155,7 @@ final class SavedTemplatesAndCreatineTests: XCTestCase {
         XCTAssertTrue(store.saveTemplateSnapshot(name: "Старый шаблон"))
         XCTAssertEqual(try Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent("training-v6-backup.json")), bytes)
         XCTAssertEqual(store.archive.active, archive.active)
-        XCTAssertEqual(store.archive.version, 7)
+        XCTAssertEqual(store.archive.version, 8)
         XCTAssertFalse(WorkoutStore(fileURL: url).loadFailed)
     }
 

@@ -15,6 +15,32 @@ final class WorkoutProgressTests: XCTestCase {
         return session
     }
 
+    func testLocationFiltersBothPeriodsAndRecordsButKeepsBothHistoryEntries() throws {
+        let calendar = TrainingCalendar(timezone: "Europe/Moscow")
+        let today = try date("2026-11-02", calendar: calendar)
+        let previousWeek = try date("2026-10-26", calendar: calendar)
+        let gym = session(at: today)
+        let lastGym = session(at: previousWeek)
+        var home = session(at: today.addingTimeInterval(3600), sets: [LoggedSet(reps: "5", weight: "10", isCompleted: true)])
+        home.location = .home
+        var lastHome = session(at: previousWeek.addingTimeInterval(3600))
+        lastHome.location = .home
+        let history = [gym, home, lastHome, lastGym]
+        let report = WorkoutProgressReport(history: history, period: .week, calendar: calendar, location: .home, now: today)
+        XCTAssertEqual(report.historyInPeriod, [home, gym])
+        XCTAssertEqual(report.current.sessions, [home])
+        XCTAssertEqual(report.current.volume, 50)
+        XCTAssertEqual(report.previous?.sessions, [lastHome])
+        let gymReport = WorkoutProgressReport(history: history, period: .week, calendar: calendar, now: today)
+        XCTAssertEqual(gymReport.current.sessions, [gym])
+        XCTAssertEqual(gymReport.previous?.sessions, [lastGym])
+        let allTime = WorkoutProgressReport(history: [home, gym], period: .allTime, calendar: calendar, location: .home)
+        XCTAssertEqual(allTime.historyInPeriod, [home, gym])
+        let progress = WorkoutExerciseProgress(sessions: allTime.current.sessions, exercise: home.exercises[0].exercise)
+        XCTAssertEqual(progress.points.map(\.session.id), [home.id])
+        XCTAssertEqual(progress.records.map(\.session.id), [home.id])
+    }
+
     func testWeekUsesCalendarDatesAndDisjointPreviousPeriod() throws {
         let calendar = TrainingCalendar(timezone: "Europe/Moscow")
         let history = try ["2026-10-18", "2026-10-24", "2026-10-25", "2026-10-31", "2026-11-01"].map {
@@ -169,5 +195,102 @@ final class WorkoutProgressTests: XCTestCase {
         XCTAssertEqual(totals.otherSeconds, 50)
         XCTAssertEqual(totals.untrackedSeconds, 750)
         XCTAssertEqual(totals.exerciseSeconds + totals.restSeconds + totals.otherSeconds + totals.untrackedSeconds, totals.elapsedSeconds)
+    }
+}
+
+extension WorkoutProgressTests {
+    func testVariantMatchesLatestPriorDayAcrossCyclePhasesButNeverAnotherBlock() {
+        let cycleID = UUID()
+        func workout(_ offset: Double, variant: String, cycle: UUID) -> WorkoutSession {
+            var result = session(at: Date(timeIntervalSince1970: offset))
+            result.context = WorkoutPlanContext(variant: variant,
+                cycle: CycleWeekReference(cycleID: cycle, weekID: UUID(), weekNumber: Int(offset / 1000)))
+            result.structureVersion = 1
+            return result
+        }
+        let current = workout(6000, variant: "A", cycle: cycleID)
+        var prior = workout(2000, variant: "A", cycle: cycleID)
+        prior.title = "До переноса"
+        prior.weekday = 5
+        prior.context?.loadType = .heavy
+        let otherBlock = workout(3000, variant: "B", cycle: cycleID)
+        let otherCycle = workout(4000, variant: "A", cycle: UUID())
+        var active = workout(5000, variant: "A", cycle: cycleID)
+        active.finishedAt = nil
+        var archive = TrainingArchive(history: [current, active, otherBlock, otherCycle,
+            workout(7000, variant: "A", cycle: cycleID), workout(5500, variant: "A", cycle: cycleID)])
+        XCTAssertNil(archive.previousWorkout(for: current))
+        archive.history += [workout(1000, variant: "A", cycle: cycleID), prior]
+        XCTAssertEqual(archive.previousWorkout(for: current), prior)
+    }
+
+    @MainActor func testMovedScheduledWorkoutKeepsTemplateIdentityAcrossWeeks() async throws {
+        let store = WorkoutStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("Moved-\(UUID())/training.json"))
+        let calendar = store.trainingCalendar
+        let first = try date("2026-11-02", calendar: calendar)
+        let other = try date("2026-11-04", calendar: calendar)
+        let next = try date("2026-11-09", calendar: calendar)
+        let moved = try date("2026-11-10", calendar: calendar)
+        for day in [1, 3] {
+            XCTAssertTrue(store.saveDay(TrainingDay(weekday: day, title: "Верх", exercises: [
+                PlannedExercise(exercise: Exercise.catalog[0], setCount: 1)
+            ])))
+        }
+        for date in [first, other] {
+            XCTAssertTrue(store.startScheduled(on: date, startedAt: date))
+            let card = try XCTUnwrap(store.archive.active?.exercises.first)
+            store.updateSet(exerciseID: card.id, setID: card.sets[0].id, reps: "8", weight: "50", date: date)
+            XCTAssertTrue(store.toggleSet(exerciseID: card.id, setID: card.sets[0].id, date: date.addingTimeInterval(5)))
+            XCTAssertTrue(store.finish(date: date.addingTimeInterval(15)))
+        }
+        XCTAssertTrue(store.ensureWeek(containing: next))
+        let week = store.scheduledWeek(containing: next)
+        let workout = try XCTUnwrap(week.workouts.first)
+        XCTAssertTrue(store.moveScheduledWorkout(id: workout.id, in: week.weekStart, to: moved))
+        XCTAssertTrue(store.startScheduled(on: moved, startedAt: moved))
+        let current = try XCTUnwrap(store.archive.active)
+        XCTAssertEqual(store.archive.previousWorkout(for: current)?.startedAt, first)
+    }
+
+    func testWithoutWeekRequiresNamedMatchingCompositionAndResolvesExactAliases() throws {
+        let alias = try XCTUnwrap(ExerciseCatalog.bundled.exerciseIDAliases.first)
+        let exercise = try XCTUnwrap(ExerciseCatalog.bundled.entry(for: alias.exerciseID)?.exercise)
+        var old = exercise
+        old.id = alias.id
+        var current = session(at: Date(timeIntervalSince1970: 10000), exercise: exercise)
+        var prior = session(at: Date(timeIntervalSince1970: 1000), exercise: old)
+        let other = session(at: Date(timeIntervalSince1970: 2000), exercise:
+            Exercise(name: exercise.name, muscle: "", illustration: "", cue: ""))
+        let archive = TrainingArchive(history: [other, prior])
+        XCTAssertEqual(archive.previousWorkout(for: current), prior)
+        current.title = "Другой блок"
+        XCTAssertNil(archive.previousWorkout(for: current))
+        current.title = TrainingDay.names[0]
+        prior.title = current.title
+        XCTAssertNil(TrainingArchive(history: [prior]).previousWorkout(for: current))
+    }
+
+    func testExerciseSummaryCombinesRepeatedCardsAndDoesNotInventTimeOrWeight() throws {
+        let date = Date(timeIntervalSince1970: 1000)
+        var result = session(at: date)
+        result.exercises.append(SessionExercise(exercise: result.exercises[0].exercise, targetReps: "8", restSeconds: 45,
+            sets: [LoggedSet(reps: "8", weight: "72,5", isCompleted: true), LoggedSet(reps: "8", weight: "90")]))
+        result.exercises.append(SessionExercise(exercise: Exercise.catalog[1], targetReps: "8", restSeconds: 45,
+            sets: [LoggedSet()], isSkipped: true))
+        let summaries = result.exerciseSummaries
+        XCTAssertEqual(summaries.map(\.completedSets), [2, 0])
+        XCTAssertEqual(summaries.map(\.maximumWeight), [72.5, nil])
+        XCTAssertNil(summaries.first?.time)
+        XCTAssertFalse(result.hasCompleteTiming)
+        result.timing = WorkoutTiming(trackedFrom: date, intervals: [
+            WorkoutTimingInterval(kind: .exercise, exerciseID: result.exercises[0].id,
+                                  startedAt: date, endedAt: date.addingTimeInterval(150)),
+            WorkoutTimingInterval(kind: .exercise, exerciseID: result.exercises[1].id,
+                                  startedAt: date.addingTimeInterval(150), endedAt: result.finishedAt)
+        ])
+        XCTAssertTrue(result.hasCompleteTiming)
+        XCTAssertEqual(result.exerciseSummaries.first?.time?.exerciseSeconds, 600)
+        result.timing?.intervals.removeFirst()
+        XCTAssertFalse(result.hasCompleteTiming)
     }
 }

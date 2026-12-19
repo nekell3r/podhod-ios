@@ -67,6 +67,7 @@ extension WorkoutSession {
     }
 
     var hasValidStructure: Bool {
+        if location == .home && (scheduledWorkoutID != nil || plannedDate != nil || context != nil) { return false }
         guard (0...1).contains(structureVersion ?? 0), context?.isValid ?? true else { return false }
         let groups = supersets ?? []
         guard structureVersion == 1 || (context == nil && groups.isEmpty), groups.count <= 50,

@@ -255,7 +255,8 @@ final class CloudSynchronization {
         conflict = TrainingSyncConflict(resource: .history,
             message: version == nil ? "Версии завершённой тренировки отличаются. Обнови сервер, чтобы выбрать версию."
                 : "Версии завершённой тренировки отличаются. Открой обе записи перед выбором.",
-            canChooseServer: version != nil, canChooseLocal: version != nil && (local.structureVersion ?? 0) >= (server.structureVersion ?? 0),
+            canChooseServer: version != nil, canChooseLocal: version != nil && local.location == server.location &&
+                (local.structureVersion ?? 0) >= (server.structureVersion ?? 0),
             history: HistoryConflict(local: local, server: server, serverVersion: version))
     }
 

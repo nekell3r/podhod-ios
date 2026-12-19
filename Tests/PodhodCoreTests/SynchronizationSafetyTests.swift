@@ -101,6 +101,28 @@ final class SynchronizationSafetyTests: XCTestCase {
         XCTAssertEqual(store.archive, before)
     }
 
+    @MainActor func testHomeSessionRestoresFromCloudAndRejectsLegacyLocationLoss() throws {
+        let url = location()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = WorkoutStore(fileURL: url)
+        let date = try XCTUnwrap(store.trainingCalendar.date(from: "2026-11-02"))
+        var home = WorkoutSession(day: TrainingDay.exampleWeek()[0], date: date)
+        home.location = .home
+        let state = ActiveWorkoutState(session: home)
+        let data = try JSONEncoder().encode(ActiveWorkoutRecord(revision: 1, state: state))
+        let remote = try JSONDecoder().decode(ActiveWorkoutRecord.self, from: data)
+        XCTAssertTrue(store.restoreActiveWorkout(remote.state, date: date))
+        let before = store.archive
+        var older = state
+        older.session.location = nil
+        XCTAssertFalse(store.restoreActiveWorkout(older, date: date))
+        XCTAssertEqual(store.archive, before)
+        let reopened = WorkoutStore(fileURL: url)
+        XCTAssertEqual(reopened.archive.active?.location, .home)
+        XCTAssertTrue(reopened.discardActive(date: date))
+        XCTAssertTrue(reopened.archive.history.isEmpty)
+    }
+
     @MainActor func testOfflineFinishSurvivesReopenAndConflictingServerHistory() async throws {
         let root = location().deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: root) }

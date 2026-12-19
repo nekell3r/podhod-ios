@@ -214,3 +214,32 @@ final class WorkoutEditingTests: XCTestCase {
         XCTAssertEqual(store.archive, before)
     }
 }
+
+extension WorkoutEditingTests {
+    @MainActor func testPreviousSetsShowLatestPerformedWeightsAndOptionalReserveAcrossCards() async throws {
+        let store = WorkoutStore(fileURL: location())
+        let day = plan()
+        let exercise = day.exercises[0].exercise
+        let date = Date(timeIntervalSince1970: 10000)
+        store.start(day: day, date: date)
+        XCTAssertTrue(store.previousSets(for: exercise).isEmpty)
+        var prior = WorkoutSession(day: day, date: date.addingTimeInterval(-500))
+        prior.finishedAt = date.addingTimeInterval(-300)
+        prior.exercises[0].sets = [
+            LoggedSet(reps: "9", weight: "60", isCompleted: true),
+            LoggedSet(reps: "7", weight: "72,5", isCompleted: true, repsInReserve: .failure),
+            LoggedSet(reps: "8", weight: "800"),
+            LoggedSet(reps: "0", weight: "900", isCompleted: true)
+        ]
+        prior.exercises.append(SessionExercise(exercise: exercise, targetReps: "8", restSeconds: 30,
+            sets: [LoggedSet(reps: "8", weight: "65", isCompleted: true, repsInReserve: .fiveOrMore)]))
+        var future = WorkoutSession(day: day, date: date.addingTimeInterval(10))
+        future.finishedAt = date.addingTimeInterval(90)
+        future.exercises[0].sets[0] = LoggedSet(reps: "5", weight: "100", isCompleted: true)
+        XCTAssertTrue(store.mergeHistory([future, prior]))
+        let sets = store.previousSets(for: exercise)
+        XCTAssertEqual(sets.compactMap(\.weightValue), [60, 72.5, 65])
+        XCTAssertEqual(sets.map(\.repsInReserve), [nil, .failure, .fiveOrMore])
+        XCTAssertEqual(store.previousSet(for: exercise, index: 2), sets.last)
+    }
+}

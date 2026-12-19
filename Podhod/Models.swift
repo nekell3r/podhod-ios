@@ -167,9 +167,14 @@ struct SessionExercise: Codable, Identifiable, Equatable {
     }
 }
 
+enum WorkoutLocation: String, Codable {
+    case home
+}
+
 struct WorkoutSession: Codable, Identifiable, Equatable {
     var id = UUID()
     var title: String
+    var location: WorkoutLocation?
     var weekday: Int
     var startedAt: Date
     var finishedAt: Date?
@@ -191,6 +196,7 @@ struct WorkoutSession: Codable, Identifiable, Equatable {
 
     func containsCompletedSets(from other: WorkoutSession) -> Bool {
         if id != other.id { return other.completedSets == 0 }
+        guard location == other.location else { return false }
         let sets = exercises.flatMap(\.sets)
         guard Set(sets.map(\.id)).count == sets.count else { return false }
         let indexed = Dictionary(uniqueKeysWithValues: sets.map { ($0.id, $0) })
@@ -238,7 +244,7 @@ struct SetRemovalIntent: Codable, Equatable, Hashable {
 }
 
 struct TrainingArchive: Codable, Equatable {
-    var version = 7
+    var version = 8
     var week = TrainingDay.initialWeek()
     var history: [WorkoutSession] = []
     var active: WorkoutSession?

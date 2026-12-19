@@ -28,6 +28,11 @@ struct ProgramView: View {
                     Text(showTemplate ? "Основа для новых недель." : "План на конкретные даты.")
                         .font(.subheadline).foregroundStyle(Color.gymMuted)
                 }.padding(.top, 24)
+                if store.archive.active?.location == .home {
+                    Button(action: start) {
+                        Label("Продолжить домашнюю тренировку", systemImage: "house.fill")
+                    }.buttonStyle(PrimaryButton())
+                }
                 Button { showKnowledge = true } label: {
                     HStack(spacing: 12) {
                         Label("База знаний", systemImage: "book.closed").font(.headline)
@@ -145,11 +150,13 @@ struct ProgramView: View {
                                     } label: { Image(systemName: "arrow.left.arrow.right").frame(width: 35, height: 35) }
                                     .accessibilityLabel("Перенести тренировку")
                                 }
-                                Button {
-                                    let started = showTemplate ? store.start(day: day) : store.startScheduled(on: date)
-                                    if started { start() }
-                                } label: { Label(store.archive.active == nil ? "Начать" : "Продолжить", systemImage: "play.fill").font(.caption.bold()) }
-                                .buttonStyle(.plain).foregroundStyle(Color.gymLime)
+                                if store.archive.active?.location != .home {
+                                    Button {
+                                        let started = showTemplate ? store.start(day: day) : store.startScheduled(on: date)
+                                        if started { start() }
+                                    } label: { Label(store.archive.active == nil ? "Начать" : "Продолжить", systemImage: "play.fill").font(.caption.bold()) }
+                                    .buttonStyle(.plain).foregroundStyle(Color.gymLime)
+                                }
                             }
                         }
                     }.modifier(GymCard())
@@ -181,6 +188,7 @@ struct ProgramView: View {
 
 enum TrainingDayDestination {
     case template, scheduled(Date), cycle(cycleID: UUID, weekID: UUID)
+    case home(started: (UUID) -> Void)
 }
 
 struct DayEditor: View {
@@ -188,6 +196,10 @@ struct DayEditor: View {
     @State var day: TrainingDay
     var destination: TrainingDayDestination
     @State private var originalDay: TrainingDay
+    private var isHome: Bool {
+        if case .home = destination { return true }
+        return false
+    }
 
     init(store: WorkoutStore, day: TrainingDay, destination: TrainingDayDestination = .template) {
         self.store = store
@@ -204,15 +216,18 @@ struct DayEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Например, спина и бицепс", text: $day.title)
+                    TextField(isHome ? "Домашняя тренировка" : "Например, спина и бицепс", text: $day.title)
                 } header: { Text("Название тренировки") }
-                Section("Плановая нагрузка") {
-                    WorkoutContextFields(context: $day.context)
-                    Text("Метки плана не заполняют фактический запас повторений.").font(.caption).foregroundStyle(.secondary)
+                if !isHome {
+                    Section("Плановая нагрузка") {
+                        WorkoutContextFields(context: $day.context)
+                        Text("Метки плана не заполняют фактический запас повторений.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     if day.exercises.isEmpty {
-                        Text("Добавь упражнения. Пустой день будет днём отдыха.")
+                        Text(isHome ? "Выбери упражнения из каталога или создай свои. Программа и расписание останутся прежними."
+                             : "Добавь упражнения. Пустой день будет днём отдыха.")
                             .foregroundStyle(.secondary).padding(.vertical, 12)
                     }
                     ForEach($day.exercises) { $plan in
@@ -255,14 +270,14 @@ struct DayEditor: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(day.name)
+            .navigationTitle(isHome ? "Тренировка дома" : day.name)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") {
+                    Button(isHome ? "Начать" : "Сохранить") {
                         day.title = day.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let saved: Bool
                         switch destination {
@@ -270,10 +285,13 @@ struct DayEditor: View {
                         case .scheduled(let date): saved = store.saveScheduledDay(day, on: date, expected: originalDay)
                         case .cycle(let cycleID, let weekID):
                             saved = store.saveCycleDay(day, cycleID: cycleID, weekID: weekID, expected: originalDay)
+                        case .home(let started):
+                            saved = store.start(day: day, location: .home)
+                            if saved, let id = store.archive.active?.id { started(id) }
                         }
                         if saved { dismiss() }
                         else { saveError = store.errorMessage; store.errorMessage = nil }
-                    }.bold()
+                    }.bold().disabled(isHome && day.exercises.isEmpty)
                 }
                 #if os(iOS)
                 ToolbarItem(placement: .bottomBar) { EditButton() }
