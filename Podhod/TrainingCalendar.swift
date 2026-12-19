@@ -108,3 +108,16 @@ struct TrainingCalendar {
         return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
     }
 }
+
+extension TrainingWeek {
+    var isValidHomeWeek: Bool {
+        let calendar = TrainingCalendar(timezone: timezone)
+        guard TimeZone(identifier: timezone) != nil, let start = calendar.date(from: weekStart),
+              calendar.weekStart(containing: start) == start, revision >= 0,
+              revision > 0 || workouts.isEmpty, workouts.count <= 7,
+              Set(workouts.map(\.plannedDate)).count == workouts.count,
+              Set(workouts.map(\.id)).count == workouts.count, hasValidStructure else { return false }
+        let dates = Set(calendar.weekDates(containing: start).map { calendar.dayKey(for: $0) })
+        return workouts.allSatisfy { $0.context == nil && !$0.exercises.isEmpty && dates.contains($0.plannedDate) }
+    }
+}

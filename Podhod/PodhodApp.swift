@@ -247,7 +247,7 @@ struct RootView: View {
                 switch tab {
                 case .today:
                     TodayView(store: store, start: { showWorkout = true }, openProgram: { tab = .program },
-                              openAccount: { showAccount = true }, syncStatus: sync.status, protein: protein, reminders: reminders)
+                              openAccount: { showAccount = true }, sync: sync, protein: protein, reminders: reminders)
                 case .program:
                     ProgramView(store: store, sync: sync, knowledge: knowledge, start: { showWorkout = true })
                 case .progress:

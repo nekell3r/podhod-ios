@@ -37,6 +37,34 @@ final class WorkoutReserveUITests: XCTestCase {
 }
 
 extension WorkoutReserveUITests {
+    // Synthetic guest archive with a gym and a home booking for today, no active session.
+    func testPlannedHomeAlongsideGym() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["Зал сегодня"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Дома сегодня"].exists)
+        XCTAssertTrue(app.buttons["today.home"].exists)
+        let edit = app.buttons["home.plan.edit"]
+        for _ in 0..<4 where !edit.isHittable { app.swipeUp() }
+        edit.tap()
+        let title = app.textFields["Домашняя тренировка"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Дома сегодня")
+        title.tap()
+        title.typeText(" плюс")
+        app.navigationBars.buttons["Начать"].tap()
+        XCTAssertTrue(app.textFields["Вес в килограммах, подход 1"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Продолжить тренировку"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Дома сегодня плюс"].exists)
+        XCTAssertTrue(app.staticTexts["Дома сегодня"].exists)
+        XCTAssertFalse(app.buttons["home.plan.edit"].exists)
+    }
+
     func testHomeWorkoutStartsAndSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

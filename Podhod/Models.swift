@@ -244,7 +244,7 @@ struct SetRemovalIntent: Codable, Equatable, Hashable {
 }
 
 struct TrainingArchive: Codable, Equatable {
-    var version = 8
+    var version = 9
     var week = TrainingDay.initialWeek()
     var history: [WorkoutSession] = []
     var active: WorkoutSession?
@@ -252,6 +252,7 @@ struct TrainingArchive: Codable, Equatable {
     var restKind: WorkoutRestKind?
     var restExerciseID: UUID?
     var scheduledWeeks: [TrainingWeek]?
+    var homeWeeks: [TrainingWeek]?
     var editedWeekStarts: [String]?
     var timezone: String?
     var setRemovalIntents: [SetRemovalIntent]?
@@ -265,6 +266,8 @@ struct TrainingArchive: Codable, Equatable {
             (templateStructureVersion == 1 || week.allSatisfy { !$0.hasStructureMetadata }) &&
             week.allSatisfy { $0.hasValidPlannedStructure && $0.context?.cycle == nil } &&
             (scheduledWeeks ?? []).allSatisfy(\.hasValidStructure) &&
+            (homeWeeks ?? []).allSatisfy(\.isValidHomeWeek) &&
+            Set((homeWeeks ?? []).map(\.weekStart)).count == (homeWeeks ?? []).count &&
             (active?.hasValidStructure ?? true) && history.allSatisfy(\.hasValidStructure) &&
             (trainingCycle?.isValid(documentIsValid: { $0.isValid }) ?? true) &&
             (savedTemplates?.isValid(documentIsValid: { $0.isValid }) ?? true) &&

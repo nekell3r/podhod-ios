@@ -51,6 +51,12 @@ struct TrainingCloudAPI {
         return record
     }
 
+    func homeWeek(_ key: String, timezone: String) async throws -> TrainingWeek {
+        let record: TrainingWeek = try await request("GET", path: "v1/home-weeks/\(key)", query: [URLQueryItem(name: "timezone", value: timezone)])
+        guard record.weekStart == key, record.isValidHomeWeek else { throw TrainingError.unsupportedArchive }
+        return record
+    }
+
     func saveWeek(_ week: TrainingWeek, revision: Int64) async throws -> TrainingWeek {
         struct Change: Encodable {
             var expectedRevision: Int64; var requestID = UUID(); var timezone: String

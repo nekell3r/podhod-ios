@@ -5,6 +5,7 @@ struct ProgramView: View {
     var sync: CloudSynchronization
     var knowledge: KnowledgeBookmarks
     var start: () -> Void
+    @State private var plannedHome: ScheduledWorkout?
     @State private var editingDay: TrainingDay?
     @State private var editingDate: Date?
     @State private var selectedWeek = Date()
@@ -18,6 +19,11 @@ struct ProgramView: View {
     private var week: TrainingWeek { store.scheduledWeek(containing: selectedWeek) }
     private var days: [TrainingDay] {
         showTemplate ? store.archive.week : dates.map { week.day(on: $0, calendar: store.trainingCalendar) }
+    }
+
+    private var plannedDays: [TrainingDay] {
+        if showTemplate { return days }
+        return days + dates.compactMap { store.homeWorkout(on: $0)?.day(calendar: store.trainingCalendar) }
     }
 
     var body: some View {
@@ -81,13 +87,13 @@ struct ProgramView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "calendar.badge.clock").font(.title2).foregroundStyle(Color.gymLime)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Дней с тренировками: \(days.filter { !$0.exercises.isEmpty }.count)").font(.subheadline.weight(.semibold))
+                        Text("Дней с тренировками: \(Set(plannedDays.filter { !$0.exercises.isEmpty }.map(\.weekday)).count)").font(.subheadline.weight(.semibold))
                         Text(showTemplate ? "Изменения не затронут уже созданные недели" : "Изменения относятся только к этой неделе")
                             .font(.caption).foregroundStyle(Color.gymMuted)
                     }
                 }.modifier(GymCard())
                 DisclosureGroup {
-                    MuscleVolumeSummary(volume: ExerciseCatalog.bundled.volume(for: days)).padding(.top, 12)
+                    MuscleVolumeSummary(volume: ExerciseCatalog.bundled.volume(for: plannedDays)).padding(.top, 12)
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Нагрузка по мышцам").font(.headline)
@@ -97,6 +103,7 @@ struct ProgramView: View {
                 }.tint(.gymLime).modifier(GymCard())
                 ForEach(days) { day in
                     let date = dates[day.weekday - 1]
+                    let home = showTemplate ? nil : store.homeWorkout(on: date)
                     VStack(alignment: .leading, spacing: 16) {
                         Button {
                             editingDate = showTemplate ? nil : date
@@ -115,7 +122,9 @@ struct ProgramView: View {
                                     if !showTemplate {
                                         Text(store.trainingCalendar.dayLabel(for: date)).font(.caption).foregroundStyle(Color.gymLime)
                                     }
-                                    Text(day.exercises.isEmpty ? "Отдых или новая тренировка" : (day.title.isEmpty ? "Тренировка" : day.title))
+                                    Text(day.exercises.isEmpty
+                                         ? (home == nil ? "Отдых или новая тренировка" : "Добавить занятие в зале")
+                                         : (home == nil ? "" : "Зал · ") + (day.title.isEmpty ? "Тренировка" : day.title))
                                         .font(.subheadline).foregroundStyle(Color.gymMuted)
                                     if let context = day.context, !context.summary.isEmpty {
                                         Text(context.summary).font(.caption).foregroundStyle(Color.gymLime)
@@ -159,6 +168,10 @@ struct ProgramView: View {
                                 }
                             }
                         }
+                        if let home {
+                            Divider()
+                            HomePlanCard(workout: home, canStart: store.archive.active == nil) { plannedHome = home }
+                        }
                     }.modifier(GymCard())
                 }
                 Text(showTemplate ? "Шаблон используется при создании новых недель. Уже начатые и завершённые тренировки сохраняют свою программу." : "Перенос меняет только выбранную неделю. Занятая дата защищена от перезаписи.")
@@ -170,6 +183,7 @@ struct ProgramView: View {
             sync.focusedWeekStart = store.trainingCalendar.dayKey(for: store.trainingCalendar.weekStart(containing: selectedWeek))
         }
         .onDisappear { sync.focusedWeekStart = nil }
+        .modifier(HomePlanEditor(store: store, selected: $plannedHome, start: start))
         .sheet(item: $editingDay) { day in
             DayEditor(store: store, day: day, destination: editingDate.map { .scheduled($0) } ?? .template)
         }
@@ -186,9 +200,53 @@ struct ProgramView: View {
     }
 }
 
+struct HomePlanCard: View {
+    let workout: ScheduledWorkout
+    let canStart: Bool
+    let edit: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("ДОМА · ПО ПЛАНУ", systemImage: "house.fill")
+                .font(.caption.bold()).tracking(1).foregroundStyle(Color.gymLime)
+            Text(workout.title.isEmpty ? "Домашняя тренировка" : workout.title)
+                .font(.system(.title3, design: .rounded).bold())
+            ForEach(workout.exercises) { plan in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(plan.exercise.name)
+                    Spacer()
+                    Text("\(plan.setCount) × \(plan.targetReps)").foregroundStyle(Color.gymMuted)
+                }.font(.subheadline)
+            }
+            if canStart {
+                Button(action: edit) {
+                    Label("Подготовить тренировку дома", systemImage: "slider.horizontal.3")
+                }.buttonStyle(PrimaryButton()).accessibilityIdentifier("home.plan.edit")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct HomePlanEditor: ViewModifier {
+    var store: WorkoutStore
+    @Binding var selected: ScheduledWorkout?
+    var start: () -> Void
+    @State private var startedID: UUID?
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $selected, onDismiss: {
+            if let startedID, store.archive.active?.id == startedID { start() }
+            startedID = nil
+        }) { plan in
+            DayEditor(store: store, day: plan.day(calendar: store.trainingCalendar),
+                      destination: .home(expected: plan) { startedID = $0 })
+        }
+    }
+}
+
 enum TrainingDayDestination {
     case template, scheduled(Date), cycle(cycleID: UUID, weekID: UUID)
-    case home(started: (UUID) -> Void)
+    case home(expected: ScheduledWorkout?, started: (UUID) -> Void)
 }
 
 struct DayEditor: View {
@@ -218,6 +276,10 @@ struct DayEditor: View {
                 Section {
                     TextField(isHome ? "Домашняя тренировка" : "Например, спина и бицепс", text: $day.title)
                 } header: { Text("Название тренировки") }
+                if case .home(.some, _) = destination {
+                    Text("Изменения сохранятся только в этой тренировке. План на неделю останется прежним.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !isHome {
                     Section("Плановая нагрузка") {
                         WorkoutContextFields(context: $day.context)
@@ -285,8 +347,8 @@ struct DayEditor: View {
                         case .scheduled(let date): saved = store.saveScheduledDay(day, on: date, expected: originalDay)
                         case .cycle(let cycleID, let weekID):
                             saved = store.saveCycleDay(day, cycleID: cycleID, weekID: weekID, expected: originalDay)
-                        case .home(let started):
-                            saved = store.start(day: day, location: .home)
+                        case .home(let expected, let started):
+                            saved = store.startHomeWorkout(day, expected: expected)
                             if saved, let id = store.archive.active?.id { started(id) }
                         }
                         if saved { dismiss() }

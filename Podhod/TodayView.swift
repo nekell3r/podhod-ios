@@ -5,10 +5,11 @@ struct TodayView: View {
     var start: () -> Void
     var openProgram: () -> Void
     var openAccount: () -> Void
-    var syncStatus: String
+    var sync: CloudSynchronization
     var protein: ProteinTracker
     var reminders: AppNotifications
     @State private var showEditor = false
+    @State private var plannedHome: ScheduledWorkout?
     @State private var showHomeEditor = false
     @State private var startedHomeID: UUID?
     @State private var showStop = false
@@ -18,6 +19,7 @@ struct TodayView: View {
     private var date: Date { selectedDate ?? Date() }
     private var isToday: Bool { store.trainingCalendar.dayKey(for: date) == store.trainingCalendar.dayKey(for: Date()) }
     private var day: TrainingDay { store.scheduledWeek(containing: date).day(on: date, calendar: store.trainingCalendar) }
+    private var home: ScheduledWorkout? { store.homeWorkout(on: date) }
     private var isEmpty: Bool { store.archive.week.allSatisfy { $0.exercises.isEmpty } && (store.archive.scheduledWeeks ?? []).allSatisfy { $0.workouts.isEmpty } }
 
     var body: some View {
@@ -58,7 +60,7 @@ struct TodayView: View {
                     }.buttonStyle(.plain).foregroundStyle(Color.gymLime)
                     weekStrip
                     Button(action: openAccount) {
-                        Label(syncStatus, systemImage: "icloud").font(.caption).foregroundStyle(Color.gymMuted)
+                        Label(sync.status, systemImage: "icloud").font(.caption).foregroundStyle(Color.gymMuted)
                     }.buttonStyle(.plain)
                     if isToday, let active = store.archive.active {
                         VStack(alignment: .leading, spacing: 16) {
@@ -79,12 +81,17 @@ struct TodayView: View {
                                 .font(.subheadline).foregroundStyle(Color.gymMuted)
                             Button(action: start) { Label("Продолжить тренировку", systemImage: "play.fill") }.buttonStyle(PrimaryButton())
                         }.modifier(GymCard())
-                    } else if isToday && isEmpty {
+                    } else if isToday && isEmpty && home == nil {
                         onboarding
                     } else if !day.exercises.isEmpty {
                         workoutCard
-                    } else {
+                    } else if home == nil {
                         restCard
+                    }
+                    if let home {
+                        HomePlanCard(workout: home, canStart: isToday && store.archive.active == nil) {
+                            plannedHome = home
+                        }.modifier(GymCard())
                     }
                     if isToday {
                         if store.archive.active == nil {
@@ -92,7 +99,7 @@ struct TodayView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "house.fill").font(.title2).foregroundStyle(Color.gymLime)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("Домашняя тренировка").font(.headline)
+                                        Text(home == nil ? "Домашняя тренировка" : "Дома без плана").font(.headline)
                                         Text("Выбрать упражнения на сегодня").font(.caption).foregroundStyle(Color.gymMuted)
                                     }
                                     Spacer()
@@ -105,7 +112,7 @@ struct TodayView: View {
                     }
                     if !day.exercises.isEmpty {
                         VStack(spacing: 12) {
-                            SectionLabel(title: isToday ? "План на сегодня" : "План на выбранный день", detail: "Упражнений: \(day.exercises.count)")
+                            SectionLabel(title: home != nil ? "План зала" : (isToday ? "План на сегодня" : "План на выбранный день"), detail: "Упражнений: \(day.exercises.count)")
                             VStack(spacing: 2) {
                                 ForEach(Array(day.exercises.enumerated()), id: \.element.id) { index, exercise in
                                     Button { detailExercise = exercise.exercise } label: {
@@ -128,13 +135,18 @@ struct TodayView: View {
             }
         }
         .task { store.ensureWeek(containing: Date()) }
+        .task(id: store.trainingCalendar.dayKey(for: store.trainingCalendar.weekStart(containing: date))) {
+            sync.focusedWeekStart = store.trainingCalendar.dayKey(for: store.trainingCalendar.weekStart(containing: date))
+        }
+        .onDisappear { sync.focusedWeekStart = nil }
+        .modifier(HomePlanEditor(store: store, selected: $plannedHome, start: start))
         .sheet(isPresented: $showEditor) { DayEditor(store: store, day: day, destination: .scheduled(Date())) }
         .sheet(isPresented: $showHomeEditor, onDismiss: {
             if let startedHomeID, store.archive.active?.id == startedHomeID { start() }
             startedHomeID = nil
         }) {
             DayEditor(store: store, day: TrainingDay(weekday: day.weekday, title: "", exercises: []),
-                      destination: .home { startedHomeID = $0 })
+                      destination: .home(expected: nil) { startedHomeID = $0 })
         }
         .sheet(item: $detailExercise) { exercise in ExerciseDetailView(exercise: exercise) }
         .confirmationDialog("Остановить тренировку?", isPresented: $showStop, titleVisibility: .visible, presenting: stoppingSession) { session in
@@ -166,15 +178,16 @@ struct TodayView: View {
         HStack(spacing: 6) {
             ForEach(store.trainingCalendar.weekDates(containing: date), id: \.self) { itemDate in
                 let item = store.scheduledWeek(containing: itemDate).day(on: itemDate, calendar: store.trainingCalendar)
+                let hasHome = store.homeWorkout(on: itemDate) != nil
                 let selected = store.trainingCalendar.dayKey(for: itemDate) == store.trainingCalendar.dayKey(for: date)
                 let today = store.trainingCalendar.dayKey(for: itemDate) == store.trainingCalendar.dayKey(for: Date())
                 Button { selectedDate = today ? nil : itemDate } label: {
                     VStack(spacing: 9) {
                         Text(item.shortName).font(.caption2.bold())
-                        Image(systemName: item.exercises.isEmpty ? "minus" : "dumbbell.fill").font(.system(size: 13, weight: .semibold))
+                        Image(systemName: item.exercises.isEmpty ? (hasHome ? "house.fill" : "minus") : "dumbbell.fill").font(.system(size: 13, weight: .semibold))
                         Circle().fill(today ? (selected ? Color.gymBackground : .gymLime) : .clear).frame(width: 4, height: 4)
                     }.frame(maxWidth: .infinity).padding(.vertical, 12)
-                        .foregroundStyle(selected ? Color.gymBackground : (item.exercises.isEmpty ? .gymMuted : .white))
+                        .foregroundStyle(selected ? Color.gymBackground : (item.exercises.isEmpty && !hasHome ? .gymMuted : .white))
                         .background(selected ? Color.gymLime : .gymCard, in: RoundedRectangle(cornerRadius: 17))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -188,7 +201,7 @@ struct TodayView: View {
     private var workoutCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("ВРЕМЯ ДЛЯ СЕБЯ").font(.system(size: 10, weight: .bold)).tracking(2).foregroundStyle(Color.gymLime)
+                Text(home == nil ? "ВРЕМЯ ДЛЯ СЕБЯ" : "ЗАЛ · ПО ПЛАНУ").font(.system(size: 10, weight: .bold)).tracking(2).foregroundStyle(Color.gymLime)
                 Spacer()
                 Image(systemName: "arrow.up.right").foregroundStyle(Color.gymLime)
             }

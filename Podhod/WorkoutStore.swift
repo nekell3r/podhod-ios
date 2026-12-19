@@ -18,7 +18,7 @@ final class WorkoutStore {
         do {
             let data = try Data(contentsOf: self.fileURL)
             var loaded = try JSONDecoder().decode(TrainingArchive.self, from: data)
-            guard (1...8).contains(loaded.version) else { throw TrainingError.unsupportedArchive }
+            guard (1...9).contains(loaded.version) else { throw TrainingError.unsupportedArchive }
             guard loaded.week.map(\.weekday).sorted() == Array(1...7),
                   loaded.week.allSatisfy({ $0.exercises.allSatisfy { (1...12).contains($0.setCount) } }),
                   loaded.active.map({ !$0.exercises.isEmpty && $0.exercises.indices.contains($0.currentExercise) }) ?? true
@@ -26,8 +26,8 @@ final class WorkoutStore {
             guard loaded.active.map({ session in session.timing?.isValid(for: session) ?? true }) ?? true,
                   loaded.history.allSatisfy({ $0.timing?.isValid(for: $0) ?? true }),
                   loaded.hasValidSetRemovalIntents, loaded.hasValidStructure else { throw TrainingError.invalidArchive }
-            migrationSourceVersion = loaded.version < 8 ? loaded.version : nil
-            loaded.version = 8
+            migrationSourceVersion = loaded.version < 9 ? loaded.version : nil
+            loaded.version = 9
             archive = loaded
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // A new workspace has no training archive until its first save.
@@ -44,6 +44,7 @@ final class WorkoutStore {
         saved += (archive.savedTemplates?.document.templates ?? []).flatMap(\.days).flatMap(\.exercises).map(\.exercise)
         saved += (archive.trainingCycle?.document.plan?.weeks ?? []).flatMap(\.days).flatMap(\.exercises).map(\.exercise)
         saved += (archive.scheduledWeeks ?? []).flatMap(\.workouts).flatMap(\.exercises).map(\.exercise)
+        saved += (archive.homeWeeks ?? []).flatMap(\.workouts).flatMap(\.exercises).map(\.exercise)
         saved += (archive.active?.exercises ?? []).map(\.exercise)
         saved += archive.history.flatMap(\.exercises).map(\.exercise)
         return catalog.exercises.map(\.exercise) + saved.filter {
@@ -235,6 +236,44 @@ final class WorkoutStore {
         var changed = archive
         changed.reconcileActiveTiming(at: date)
         if changed != archive { save(changed) }
+    }
+
+    func homeWorkout(on date: Date) -> ScheduledWorkout? {
+        let calendar = trainingCalendar
+        let key = calendar.dayKey(for: calendar.weekStart(containing: date))
+        let day = calendar.dayKey(for: date)
+        return archive.homeWeeks?.first { $0.weekStart == key }?.workouts.first { $0.plannedDate == day }
+    }
+
+    // Only the server edits the calendar. A started session remains an independent snapshot.
+    func receiveHomeWeek(_ week: TrainingWeek) throws {
+        guard week.isValidHomeWeek else { throw TrainingError.invalidArchive }
+        var weeks = archive.homeWeeks ?? []
+        if let index = weeks.firstIndex(where: { $0.weekStart == week.weekStart }) {
+            let previous = weeks[index]
+            if previous == week { return }
+            guard week.revision > previous.revision, week.timezone == previous.timezone,
+                  (week.structureVersion ?? 0) >= (previous.structureVersion ?? 0) else {
+                throw TrainingError.staleProgramEdit
+            }
+            weeks[index] = week
+        } else {
+            guard week.revision > 0 else { return }
+            weeks.append(week)
+        }
+        var changed = archive
+        changed.homeWeeks = weeks.sorted { $0.weekStart < $1.weekStart }
+        guard save(changed) else { throw TrainingError.invalidArchive }
+    }
+
+    func startHomeWorkout(_ day: TrainingDay, expected: ScheduledWorkout?) -> Bool {
+        if let expected {
+            guard let date = trainingCalendar.date(from: expected.plannedDate), homeWorkout(on: date) == expected else {
+                errorMessage = "Домашний план изменился. Открой его заново, чтобы проверить изменения."
+                return false
+            }
+        }
+        return start(day: day, location: .home)
     }
 
     func scheduledWeek(containing date: Date) -> TrainingWeek {

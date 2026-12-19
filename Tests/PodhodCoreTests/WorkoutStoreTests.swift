@@ -12,6 +12,76 @@ final class WorkoutStoreTests: XCTestCase {
         ])
     }
 
+    @MainActor func testHomeCalendarMigratesV8AndProtectsGymAndActiveSnapshot() throws {
+        let url = location()
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calendar = TrainingCalendar(timezone: "Europe/Moscow")
+        let monday = try XCTUnwrap(calendar.date(from: "2026-10-26"))
+        let sunday = try XCTUnwrap(calendar.date(from: "2026-11-01"))
+        let gym = TrainingWeek(containing: monday, template: [day()], calendar: calendar)
+        let original = try JSONEncoder().encode(TrainingArchive(version: 8, scheduledWeeks: [gym], timezone: "Europe/Moscow"))
+        try original.write(to: url)
+        let store = WorkoutStore(fileURL: url)
+        var home = TrainingWeek(containing: monday, template: [day()], calendar: calendar)
+        home.revision = 1
+        home.workouts[0].title = "Дома"
+        try store.receiveHomeWeek(home)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("training-v8-backup.json")), original)
+        try store.receiveHomeWeek(home)
+        let old = try XCTUnwrap(store.homeWorkout(on: monday))
+        var draft = old.day(calendar: calendar)
+        draft.title = "Разминка"
+        home.workouts[0].plannedDate = "2026-11-01"
+        XCTAssertThrowsError(try store.receiveHomeWeek(home))
+        XCTAssertEqual(store.homeWorkout(on: monday), old)
+        home.revision = 2
+        try store.receiveHomeWeek(home)
+        XCTAssertFalse(store.startHomeWorkout(draft, expected: old))
+        XCTAssertNil(store.homeWorkout(on: monday))
+        let moved = try XCTUnwrap(store.homeWorkout(on: sunday))
+        XCTAssertTrue(store.startHomeWorkout(draft, expected: moved))
+        XCTAssertEqual(store.homeWorkout(on: sunday)?.title, "Дома")
+        XCTAssertFalse(store.startScheduled(on: monday))
+        let snapshot = try XCTUnwrap(store.archive.active)
+        XCTAssertEqual(snapshot.title, "Разминка")
+        XCTAssertEqual(snapshot.location, .home)
+        XCTAssertNil(snapshot.scheduledWorkoutID)
+        XCTAssertNil(snapshot.plannedDate)
+        let stale = home
+        home.revision = 3
+        home.workouts = []
+        try store.receiveHomeWeek(home)
+        XCTAssertThrowsError(try store.receiveHomeWeek(stale))
+        let restored = WorkoutStore(fileURL: url)
+        XCTAssertEqual(restored.archive.scheduledWeeks, [gym])
+        XCTAssertEqual(restored.archive.homeWeeks, [home])
+        XCTAssertEqual(restored.archive.active, snapshot)
+        XCTAssertNil(restored.homeWorkout(on: sunday))
+    }
+
+    @MainActor func testInvalidHomeWeekNeverReplacesLocalCalendar() throws {
+        let url = location()
+        let store = WorkoutStore(fileURL: url)
+        let calendar = store.trainingCalendar
+        let date = try XCTUnwrap(calendar.date(from: "2026-10-26"))
+        var home = TrainingWeek(containing: date, template: [day()], calendar: calendar)
+        XCTAssertThrowsError(try store.receiveHomeWeek(home))
+        home.revision = 1
+        home.workouts.append(home.workouts[0])
+        XCTAssertThrowsError(try store.receiveHomeWeek(home))
+        home.workouts.removeLast()
+        home.workouts[0].plannedDate = "2026-11-02"
+        XCTAssertThrowsError(try store.receiveHomeWeek(home))
+        home.workouts[0].plannedDate = home.weekStart
+        home.structureVersion = 1
+        home.workouts[0].context = WorkoutPlanContext(variant: "B")
+        XCTAssertThrowsError(try store.receiveHomeWeek(home))
+        XCTAssertNil(store.archive.homeWeeks)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testHomeSessionPreservesLocationAndRejectsProgramLinks() throws {
         let gym = WorkoutSession(day: day())
         let encodedGym = try JSONEncoder().encode(gym)
@@ -46,7 +116,7 @@ final class WorkoutStoreTests: XCTestCase {
         let original = try JSONEncoder().encode(TrainingArchive(version: 7, history: [gym]))
         try original.write(to: url)
         let store = WorkoutStore(fileURL: url)
-        XCTAssertEqual(store.archive.version, 8)
+        XCTAssertEqual(store.archive.version, 9)
         XCTAssertEqual(try Data(contentsOf: url), original)
         var draft = day(sets: 1)
         draft.title = ""
@@ -300,7 +370,7 @@ final class WorkoutStoreTests: XCTestCase {
         let url = location()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var archive = TrainingArchive()
-        archive.version = 9
+        archive.version = 10
         let original = try JSONEncoder().encode(archive)
         try original.write(to: url)
         let store = WorkoutStore(fileURL: url)
@@ -362,7 +432,7 @@ final class WorkoutStoreTests: XCTestCase {
 
         let store = WorkoutStore(fileURL: url)
         XCTAssertFalse(store.loadFailed)
-        XCTAssertEqual(store.archive.version, 8)
+        XCTAssertEqual(store.archive.version, 9)
         XCTAssertEqual(store.archive.week[0].exercises[0].restAfterExerciseSeconds, 90)
         XCTAssertEqual(store.archive.active?.id, session.id)
         XCTAssertEqual(store.archive.active?.exercises[0].restAfterExerciseSeconds, 90)
@@ -373,7 +443,7 @@ final class WorkoutStoreTests: XCTestCase {
         XCTAssertEqual(store.archive.restUntil, archive.restUntil)
         store.stopRest()
         let saved = try JSONDecoder().decode(TrainingArchive.self, from: Data(contentsOf: url))
-        XCTAssertEqual(saved.version, 8)
+        XCTAssertEqual(saved.version, 9)
         XCTAssertEqual(saved.history[0].volume, 500)
     }
 

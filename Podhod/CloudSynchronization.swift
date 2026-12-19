@@ -45,6 +45,7 @@ final class CloudSynchronization {
     @ObservationIgnored private var lastHistoryRead: Date?
     @ObservationIgnored private var lastCycleRead: Date?
     @ObservationIgnored private var lastTemplatesRead: Date?
+    @ObservationIgnored private var homeWeekReads: [String: Date] = [:]
     @ObservationIgnored private var lastCreatineRead: Date?
     @ObservationIgnored private let fileURL: URL
 
@@ -109,6 +110,7 @@ final class CloudSynchronization {
         let api = TrainingCloudAPI(auth: auth)
         var currentResource: TrainingSyncConflict.Resource?
         do {
+            let sessionID = auth.sessionID
             let profile = try await api.profile()
             if accountDiscovered?(profile.id) == true { return }
             guard conflict == nil, checkpointError == nil, !store.loadFailed, store.accountStorageError == nil else { return }
@@ -176,6 +178,17 @@ final class CloudSynchronization {
                 guard conflict == nil else { return }
             }
             if creatineDates.contains(today) { lastCreatineRead = Date() }
+            currentResource = nil
+            let homeKeys = Set([currentWeek, focusedWeekStart ?? currentWeek])
+            homeWeekReads = homeWeekReads.filter { homeKeys.contains($0.key) }
+            for key in homeKeys.sorted() {
+                guard Date().timeIntervalSince(homeWeekReads[key] ?? .distantPast) >= 30 else { continue }
+                let week = try await api.homeWeek(key, timezone: store.trainingCalendar.calendar.timeZone.identifier)
+                guard !Task.isCancelled, auth.sessionID == sessionID, auth.verifiedAccountID == profile.id,
+                      checkpoint.accountID == profile.id else { return }
+                try store.receiveHomeWeek(week)
+                homeWeekReads[key] = Date()
+            }
             if conflict == nil {
                 lastSyncedAt = Date()
                 message = "Синхронизировано"
