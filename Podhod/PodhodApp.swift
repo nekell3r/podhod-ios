@@ -38,6 +38,19 @@ struct PodhodApp: App {
         WorkoutRestPresentationState(archive: store.archive, workspaceID: verifiedWorkspaceID)
     }
 
+    private var workoutReminderSchedule: WorkoutReminderSchedule? {
+        guard let workspaceID = verifiedWorkspaceID, !store.loadFailed else { return nil }
+        let local = TrainingCalendar(timezone: TimeZone.autoupdatingCurrent.identifier)
+        let today = local.calendar.startOfDay(for: Date())
+        let plans = (0..<7).flatMap { offset -> [WorkoutReminderSchedule.Plan] in
+            guard let localDate = local.calendar.date(byAdding: .day, value: offset, to: today),
+                  let trainingDate = store.trainingCalendar.date(from: local.dayKey(for: localDate)) else { return [] }
+            return store.workoutReminderPlans(on: trainingDate)
+        }
+        return WorkoutReminderSchedule(workspaceID: workspaceID, plans: plans,
+            times: reminders.workoutTimes(for: workspaceID), timezone: local.calendar.timeZone.identifier)
+    }
+
     private var supplementMutes: [SupplementReminderSchedule.Series: Date]? {
         guard verifiedWorkspaceID != nil else { return nil }
         let now = Date()
@@ -121,8 +134,12 @@ struct PodhodApp: App {
                 }
                 .onChange(of: restSnapshot) { _, state in restPresentation.synchronize(state, foreground: scenePhase == .active) }
                 .onChange(of: supplementMutes, initial: true) { _, mutes in reminders.synchronizeSupplements(mutedUntil: mutes) }
+                .onChange(of: workoutReminderSchedule, initial: true) { _, schedule in
+                    reminders.synchronizeWorkouts(schedule, foreground: scenePhase == .active)
+                }
                 .onChange(of: scenePhase) { _, phase in
                     restPresentation.synchronize(restSnapshot, foreground: phase == .active)
+                    reminders.synchronizeWorkouts(workoutReminderSchedule, foreground: phase == .active)
                     if phase == .active { reminders.synchronizeSupplements(mutedUntil: supplementMutes) }
                 }
                 .onChange(of: auth.sessionID) { _, _ in
@@ -134,6 +151,7 @@ struct PodhodApp: App {
                 #if os(iOS)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                     reminders.synchronizeSupplements(mutedUntil: supplementMutes)
+                    reminders.synchronizeWorkouts(workoutReminderSchedule, foreground: scenePhase == .active)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                     if bodyProgress.loadFailed {
@@ -241,13 +259,15 @@ struct RootView: View {
     @State private var showAccount = false
     @State private var tab: AppTab = .today
     @State private var showWorkout = false
+    @State private var reminderRoute: AppNotifications.WorkoutRoute?
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 switch tab {
                 case .today:
                     TodayView(store: store, start: { showWorkout = true }, openProgram: { tab = .program },
-                              openAccount: { showAccount = true }, sync: sync, protein: protein, reminders: reminders)
+                              openAccount: { showAccount = true }, sync: sync, protein: protein, reminders: reminders,
+                              workspaceID: restWorkspaceID, reminderRoute: $reminderRoute)
                 case .program:
                     ProgramView(store: store, sync: sync, knowledge: knowledge, start: { showWorkout = true })
                 case .progress:
@@ -285,6 +305,13 @@ struct RootView: View {
         #endif
         .sheet(isPresented: $showAccount) {
             CloudSettingsView(auth: auth, sync: sync)
+        }
+        .onChange(of: reminders.workoutRoute, initial: true) { _, route in
+            guard let route else { return }
+            reminders.consumeWorkoutRoute()
+            guard route.workspaceID == restWorkspaceID else { return }
+            tab = .today
+            reminderRoute = route
         }
         .onOpenURL { url in
             guard let request = WorkoutRestLink(url: url) else { return }

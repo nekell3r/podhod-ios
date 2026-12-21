@@ -7,6 +7,13 @@ import UIKit
 
 @MainActor @Observable
 final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
+    struct WorkoutRoute: Equatable {
+        let deliveryID: String
+        let workspaceID: String
+        let dayKey: String
+        let asksForTime: Bool
+    }
+
     enum Supplement: String, CaseIterable {
         case protein, creatine
 
@@ -23,11 +30,18 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private(set) var isBusy = false
     private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
+    private(set) var workoutRoute: WorkoutRoute?
+    private(set) var workoutReminderError: String?
     private var enabledSupplements: Set<Supplement> = []
     private var errors: [Supplement: String] = [:]
     @ObservationIgnored private let center: UNUserNotificationCenter
     @ObservationIgnored private var mutedUntil: [SupplementReminderSchedule.Series: Date]?
     @ObservationIgnored private var refreshPending = false
+    @ObservationIgnored private var workoutSchedule: WorkoutReminderSchedule?
+    @ObservationIgnored private var workoutRemindersForeground = false
+    private var workoutTimes: [String: Int] = UserDefaults.standard.dictionary(forKey: "podhod.workout-reminder-times") as? [String: Int] ?? [:]
+
+    nonisolated private static let workoutPrefix = "dev.podhod.workout-reminder."
 
     override init() {
         center = .current()
@@ -53,6 +67,35 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func synchronizeSupplements(mutedUntil: [SupplementReminderSchedule.Series: Date]?) {
         self.mutedUntil = mutedUntil
+        refreshRequests()
+    }
+
+    func synchronizeWorkouts(_ schedule: WorkoutReminderSchedule?, foreground: Bool) {
+        workoutSchedule = schedule
+        workoutRemindersForeground = foreground
+        refreshRequests()
+    }
+
+    func workoutTimes(for workspaceID: String) -> [String: Int] {
+        let prefix = workspaceID + "."
+        var times: [String: Int] = [:]
+        for (key, minute) in workoutTimes where key.hasPrefix(prefix) {
+            times[String(key.dropFirst(prefix.count))] = minute
+        }
+        return times
+    }
+
+    func setWorkoutTime(_ minute: Int?, for plan: WorkoutReminderSchedule.Plan, workspaceID: String) {
+        guard workoutSchedule?.workspaceID == workspaceID, let key = plan.preferenceKey else { return }
+        workoutTimes[workspaceID + "." + key] = minute
+        UserDefaults.standard.set(workoutTimes, forKey: "podhod.workout-reminder-times")
+    }
+
+    func consumeWorkoutRoute() {
+        workoutRoute = nil
+    }
+
+    private func refreshRequests() {
         if isBusy {
             refreshPending = true
         } else {
@@ -65,7 +108,16 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         isBusy = true
         defer { finishUpdate() }
         authorizationStatus = await center.notificationSettings().authorizationStatus
-        await reconcileSupplementRequests()
+        if authorizationStatus == .notDetermined, workoutRemindersForeground,
+           workoutSchedule?.plans.isEmpty == false {
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound])
+                authorizationStatus = await center.notificationSettings().authorizationStatus
+            } catch {
+                workoutReminderError = "Не удалось запросить разрешение на уведомления."
+            }
+        }
+        await reconcileRequests()
     }
 
     func setEnabled(_ enabled: Bool, for supplement: Supplement) async {
@@ -91,7 +143,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             enabledSupplements.remove(supplement)
         }
         UserDefaults.standard.set(enabled, forKey: supplement.preferenceKey)
-        await reconcileSupplementRequests()
+        await reconcileRequests()
         if !enabled {
             let delivered = await center.deliveredNotifications()
             let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix(supplement.notificationPrefix) }
@@ -111,8 +163,8 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func reconcileSupplementRequests() async {
-        let pendingIDs = Set(await center.pendingNotificationRequests().map(\.identifier).filter(Self.isSupplementRequest))
+    private func reconcileRequests() async {
+        let pendingIDs = Set(await center.pendingNotificationRequests().map(\.identifier))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let now = Date()
@@ -129,8 +181,23 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             return (supplement, requests)
         }
 
-        let desiredIDs = Set(schedule.flatMap { $0.1.map(\.identifier) })
-        center.removePendingNotificationRequests(withIdentifiers: Array(pendingIDs.subtracting(desiredIDs)))
+        let supplementIDs = Set(schedule.flatMap { $0.1.map(\.identifier) })
+        let otherCount = pendingIDs.filter { !Self.isSupplementRequest($0) && !$0.hasPrefix(Self.workoutPrefix) }.count
+        // Keep a slot for a rest timer if none is currently pending.
+        let workoutBudget = 64 - supplementIDs.count - otherCount
+            - (pendingIDs.contains(WorkoutRestPresentation.notificationID) ? 0 : 1)
+        let workouts: [UNNotificationRequest]
+        if let workoutSchedule, canNotify {
+            workouts = workoutSchedule.slots(after: now, limit: workoutBudget).map {
+                Self.workoutRequest($0, workspaceID: workoutSchedule.workspaceID)
+            }
+            workoutReminderError = nil
+        } else {
+            workouts = []
+        }
+        let desiredIDs = supplementIDs.union(workouts.map(\.identifier))
+        let obsolete = pendingIDs.subtracting(desiredIDs).filter { Self.isSupplementRequest($0) || $0.hasPrefix(Self.workoutPrefix) }
+        center.removePendingNotificationRequests(withIdentifiers: Array(obsolete))
         for (supplement, requests) in schedule {
             errors[supplement] = nil
             for request in requests where !pendingIDs.contains(request.identifier) {
@@ -142,6 +209,53 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                 }
             }
         }
+        for request in workouts where !pendingIDs.contains(request.identifier) {
+            guard !refreshPending else { return }
+            do {
+                try await center.add(request)
+            } catch {
+                workoutReminderError = "Не удалось запланировать уведомления о тренировке."
+            }
+        }
+        let delivered = await center.deliveredNotifications()
+        let deliveredWorkoutIDs = Set(delivered.map(\.request.identifier).filter { $0.hasPrefix(Self.workoutPrefix) })
+        if !deliveredWorkoutIDs.isEmpty {
+            let expected: Set<String>
+            if let workoutSchedule, canNotify {
+                expected = Set(workoutSchedule.slots(after: .distantPast, limit: .max).map {
+                    Self.workoutRequestID($0, workspaceID: workoutSchedule.workspaceID)
+                })
+            } else {
+                expected = []
+            }
+            center.removeDeliveredNotifications(withIdentifiers: Array(deliveredWorkoutIDs.subtracting(expected)))
+        }
+    }
+
+    private static func workoutRequestID(_ slot: WorkoutReminderSchedule.Slot, workspaceID: String) -> String {
+        workoutPrefix + workspaceID + "." + slot.dayKey + "." + slot.kind.identifier + ".\(Int(slot.date.timeIntervalSince1970))"
+    }
+
+    private static func workoutRequest(_ slot: WorkoutReminderSchedule.Slot, workspaceID: String) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        switch slot.kind {
+        case .chooseTime:
+            content.title = "Во сколько сегодня тренировка?"
+            content.body = "Выбери время. Запланированный подход проще начать."
+        case .hourBefore(let location):
+            content.title = location == .home ? "Через час тренировка дома" : "Через час тренировка в зале"
+            content.body = "Подготовь всё заранее. Один подход сегодня — ещё один шаг к цели."
+        case .halfHourBefore(let location):
+            content.title = location == .home ? "До домашней тренировки 30 минут" : "До тренировки в зале 30 минут"
+            content.body = "Осталось немного. Начни с разминки и работай в своём темпе."
+        }
+        content.sound = .default
+        content.threadIdentifier = workoutPrefix + workspaceID + "." + slot.dayKey
+        content.userInfo = ["workspace": workspaceID, "day": slot.dayKey, "chooseTime": slot.kind == .chooseTime]
+        let utc = TrainingCalendar(timezone: "UTC").calendar
+        let components = utc.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: slot.date)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        return UNNotificationRequest(identifier: workoutRequestID(slot, workspaceID: workspaceID), content: content, trigger: trigger)
     }
 
     private static func supplementRequest(_ supplement: Supplement, series: SupplementReminderSchedule.Series,
@@ -181,7 +295,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let id = notification.request.identifier
-        let shouldPresent = Self.isSupplementRequest(id) || id == WorkoutRestPresentation.notificationID
+        let shouldPresent = Self.isSupplementRequest(id) || id.hasPrefix(Self.workoutPrefix) || id == WorkoutRestPresentation.notificationID
         completionHandler(shouldPresent ? [.banner, .list, .sound] : [])
     }
 
@@ -189,6 +303,16 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         completionHandler()
+        let request = response.notification.request
+        if request.identifier.hasPrefix(Self.workoutPrefix),
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let workspaceID = request.content.userInfo["workspace"] as? String,
+           let dayKey = request.content.userInfo["day"] as? String {
+            let route = WorkoutRoute(deliveryID: request.identifier, workspaceID: workspaceID, dayKey: dayKey,
+                                     asksForTime: request.content.userInfo["chooseTime"] as? Bool == true)
+            Task { @MainActor in workoutRoute = route }
+            return
+        }
         #if os(iOS)
         guard response.notification.request.identifier == WorkoutRestPresentation.notificationID,
               response.actionIdentifier == UNNotificationDefaultActionIdentifier,

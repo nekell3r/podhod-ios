@@ -22,7 +22,7 @@ struct WorkoutView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            let workout = Group {
                 if let summary {
                     completion(summary)
                 } else if let session = store.archive.active {
@@ -92,7 +92,7 @@ struct WorkoutView: View {
                 }
                 #endif
             }
-            .confirmationDialog("Остановить тренировку?", isPresented: $showFinish, titleVisibility: .visible, presenting: stoppingSession) { session in
+            workout.confirmationDialog("Остановить тренировку?", isPresented: $showFinish, titleVisibility: .visible, presenting: stoppingSession) { session in
                 if session.completedSets > 0 {
                     Button("Сохранить выполненное и завершить") {
                         guard store.archive.active?.id == session.id else {

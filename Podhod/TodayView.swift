@@ -8,6 +8,8 @@ struct TodayView: View {
     var sync: CloudSynchronization
     var protein: ProteinTracker
     var reminders: AppNotifications
+    let workspaceID: String?
+    @Binding var reminderRoute: AppNotifications.WorkoutRoute?
     @State private var showEditor = false
     @State private var plannedHome: ScheduledWorkout?
     @State private var showHomeEditor = false
@@ -16,6 +18,7 @@ struct TodayView: View {
     @State private var stoppingSession: WorkoutSession?
     @State private var detailExercise: Exercise?
     @State private var selectedDate: Date?
+    @State private var reminderDay: String?
     private var date: Date { selectedDate ?? Date() }
     private var isToday: Bool { store.trainingCalendar.dayKey(for: date) == store.trainingCalendar.dayKey(for: Date()) }
     private var day: TrainingDay { store.scheduledWeek(containing: date).day(on: date, calendar: store.trainingCalendar) }
@@ -59,6 +62,13 @@ struct TodayView: View {
                             .accessibilityLabel("Следующая неделя")
                     }.buttonStyle(.plain).foregroundStyle(Color.gymLime)
                     weekStrip
+                    if workspaceID != nil, !store.workoutReminderPlans(on: date).isEmpty,
+                       store.trainingCalendar.dayKey(for: date) >= TrainingCalendar().dayKey(for: Date()) {
+                        Button { reminderDay = store.trainingCalendar.dayKey(for: date) } label: {
+                            Label("Время и напоминания о тренировке", systemImage: "bell")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }.buttonStyle(.plain).foregroundStyle(Color.gymLime)
+                    }
                     Button(action: openAccount) {
                         Label(sync.status, systemImage: "icloud").font(.caption).foregroundStyle(Color.gymMuted)
                     }.buttonStyle(.plain)
@@ -139,6 +149,22 @@ struct TodayView: View {
             sync.focusedWeekStart = store.trainingCalendar.dayKey(for: store.trainingCalendar.weekStart(containing: date))
         }
         .onDisappear { sync.focusedWeekStart = nil }
+        .onChange(of: reminderRoute, initial: true) { _, route in
+            guard let route else { return }
+            reminderRoute = nil
+            guard route.workspaceID == workspaceID,
+                  let plannedDate = store.trainingCalendar.date(from: route.dayKey) else { return }
+            selectedDate = plannedDate
+            if route.asksForTime, route.dayKey >= TrainingCalendar().dayKey(for: Date()),
+               !store.workoutReminderPlans(on: plannedDate).isEmpty {
+                reminderDay = route.dayKey
+            }
+        }
+        .sheet(isPresented: Binding(get: { reminderDay != nil }, set: { if !$0 { reminderDay = nil } })) {
+            if let workspaceID, let reminderDay, let plannedDate = store.trainingCalendar.date(from: reminderDay) {
+                WorkoutReminderEditor(store: store, reminders: reminders, date: plannedDate, workspaceID: workspaceID)
+            }
+        }
         .modifier(HomePlanEditor(store: store, selected: $plannedHome, start: start))
         .sheet(isPresented: $showEditor) { DayEditor(store: store, day: day, destination: .scheduled(Date())) }
         .sheet(isPresented: $showHomeEditor, onDismiss: {
@@ -276,6 +302,88 @@ struct TodayView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(value).font(.system(.title2, design: .rounded).bold()).foregroundStyle(Color.gymLime)
             Text(label).font(.system(size: 10)).foregroundStyle(Color.gymMuted)
+        }
+    }
+}
+
+private struct WorkoutReminderEditor: View {
+    let store: WorkoutStore
+    let reminders: AppNotifications
+    let date: Date
+    let workspaceID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                let plans = store.workoutReminderPlans(on: date)
+                ForEach(plans, id: \.location) { plan in
+                    let minute = plan.preferenceKey.flatMap { reminders.workoutTimes(for: workspaceID)[$0] }
+                    Section(plan.location == .home ? "Дома" : "В зале") {
+                        WorkoutReminderTime(savedMinute: minute) { minute in
+                            if plan.location != .home && !store.ensureWeek(containing: date) {
+                                message = store.errorMessage ?? "Не удалось сохранить время."
+                                return
+                            }
+                            guard let current = store.workoutReminderPlans(on: date).first(where: { $0.location == plan.location }),
+                                  plan.workoutID == nil || current.workoutID == plan.workoutID else {
+                                message = "План изменился. Открой тренировку заново."
+                                return
+                            }
+                            reminders.setWorkoutTime(minute, for: current, workspaceID: workspaceID)
+                        }
+                        if plan.location != .home, let workoutID = plan.workoutID {
+                            let week = store.scheduledWeek(containing: date)
+                            WorkoutMoveMenu(store: store, workoutID: workoutID, weekStart: week.weekStart,
+                                            dates: store.trainingCalendar.weekDates(containing: date)) { moved in
+                                if moved { dismiss() }
+                                else { message = store.errorMessage ?? "Не удалось перенести тренировку." }
+                            } label: {
+                                Label("Перенести тренировку", systemImage: "arrow.left.arrow.right")
+                            }
+                        }
+                    }
+                }
+                if plans.isEmpty {
+                    Text("На выбранный день нет предстоящих тренировок.")
+                } else {
+                    Text("Без времени напомним каждый час с 09:00. Когда укажешь время, напомним за час и за 30 минут.")
+                        .font(.footnote)
+                }
+                if reminders.authorizationStatus == .denied {
+                    Text("Разреши уведомления для «Подхода» в настройках iPhone.")
+                }
+                if let error = message ?? reminders.workoutReminderError {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Время тренировки")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+        }
+    }
+}
+
+private struct WorkoutReminderTime: View {
+    let savedMinute: Int?
+    let save: (Int?) -> Void
+    @State private var selection = Date().addingTimeInterval(3600)
+
+    private var minute: Int {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: selection)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    var body: some View {
+        DatePicker("Начало", selection: $selection, displayedComponents: .hourAndMinute)
+            .onChange(of: savedMinute, initial: true) { _, minute in
+                if let minute, let date = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: Date()) {
+                    selection = date
+                }
+            }
+        Button("Сохранить время") { save(minute) }.disabled(minute == savedMinute)
+        if savedMinute != nil {
+            Button("Убрать время", role: .destructive) { save(nil) }
         }
     }
 }

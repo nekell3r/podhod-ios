@@ -284,6 +284,27 @@ final class WorkoutStore {
                             calendar: trainingCalendar)
     }
 
+    func workoutReminderPlans(on date: Date) -> [WorkoutReminderSchedule.Plan] {
+        let calendar = trainingCalendar
+        let key = calendar.dayKey(for: date)
+        let week = scheduledWeek(containing: date)
+        let isSaved = archive.scheduledWeeks?.contains { $0.weekStart == week.weekStart } == true
+        let workouts = [(week.workouts.first { $0.plannedDate == key }, nil as WorkoutLocation?),
+                        (homeWorkout(on: date), .home)]
+        return workouts.compactMap { workout, location in
+            guard let workout, !workout.exercises.isEmpty else { return nil }
+            func matches(_ session: WorkoutSession) -> Bool {
+                if location == .home {
+                    return session.location == .home && calendar.dayKey(for: session.startedAt) == key
+                }
+                return session.scheduledWorkoutID == workout.id
+            }
+            guard archive.active.map(matches) != true, !archive.history.contains(where: matches) else { return nil }
+            return WorkoutReminderSchedule.Plan(dayKey: key, workoutID: (location == .home || isSaved) ? workout.id : nil,
+                                               location: location)
+        }
+    }
+
     @discardableResult
     func ensureWeek(containing date: Date) -> Bool {
         let week = scheduledWeek(containing: date)

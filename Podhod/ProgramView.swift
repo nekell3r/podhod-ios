@@ -150,13 +150,9 @@ struct ProgramView: View {
                                 Text("\(day.exercises.count) упр. / \(day.setCount) подх.").font(.caption).foregroundStyle(Color.gymLime)
                                 Spacer()
                                 if !showTemplate, let workout = week.workouts.first(where: { $0.plannedDate == store.trainingCalendar.dayKey(for: date) }) {
-                                    Menu {
-                                        ForEach(Array(dates.enumerated()), id: \.offset) { _, target in
-                                            Button("\(TrainingDay.names[TrainingDay.weekday(for: target, calendar: store.trainingCalendar.calendar) - 1]), \(store.trainingCalendar.dayLabel(for: target))") {
-                                                store.moveScheduledWorkout(id: workout.id, in: week.weekStart, to: target)
-                                            }
-                                        }
-                                    } label: { Image(systemName: "arrow.left.arrow.right").frame(width: 35, height: 35) }
+                                    WorkoutMoveMenu(store: store, workoutID: workout.id, weekStart: week.weekStart, dates: dates) {
+                                        Image(systemName: "arrow.left.arrow.right").frame(width: 35, height: 35)
+                                    }
                                     .accessibilityLabel("Перенести тренировку")
                                 }
                                 if store.archive.active?.location != .home {
@@ -197,6 +193,26 @@ struct ProgramView: View {
         if let date = store.trainingCalendar.calendar.date(byAdding: .weekOfYear, value: direction, to: selectedWeek) {
             selectedWeek = date
         }
+    }
+}
+
+struct WorkoutMoveMenu<Label: View>: View {
+    let store: WorkoutStore
+    let workoutID: UUID
+    let weekStart: String
+    let dates: [Date]
+    var onMove: (Bool) -> Void = { _ in }
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Menu {
+            ForEach(dates, id: \.self) { target in
+                let weekday = TrainingDay.weekday(for: target, calendar: store.trainingCalendar.calendar)
+                Button("\(TrainingDay.names[weekday - 1]), \(store.trainingCalendar.dayLabel(for: target))") {
+                    onMove(store.moveScheduledWorkout(id: workoutID, in: weekStart, to: target))
+                }
+            }
+        } label: { label() }
     }
 }
 
